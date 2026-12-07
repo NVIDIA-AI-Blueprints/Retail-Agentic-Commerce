@@ -96,7 +96,7 @@ class SupportedLanguage(StrEnum):
 class BrandPersona(TypedDict):
     """Brand persona configuration for message generation."""
 
-    company_name: str  # Retailer's name (e.g., "Acme T-Shirts")
+    company_name: str  # Retailer's name (e.g., "Larkfield Supply Co.")
     tone: str  # MessageTone value
     preferred_language: str  # SupportedLanguage value
 
@@ -380,7 +380,7 @@ def build_message_request(
     customer_name: str,
     items: list[OrderItem],
     status: ShippingStatus,
-    company_name: str = "Acme T-Shirts",
+    company_name: str = "Larkfield Supply Co.",
     tone: MessageTone = MessageTone.FRIENDLY,
     language: SupportedLanguage = SupportedLanguage.ENGLISH,
     tracking_url: str | None = None,

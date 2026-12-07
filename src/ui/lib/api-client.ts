@@ -19,6 +19,7 @@ import type {
   Total,
   Message,
   LineItem,
+  PromotionMetadata,
   PaymentProvider,
   FulfillmentOption,
 } from "@/types";
@@ -49,10 +50,14 @@ const UCP_CHECKOUT_KEY = "a2a.ucp.checkout";
 const UCP_PLATFORM_PROFILE_URL =
   process.env.NEXT_PUBLIC_UCP_PLATFORM_PROFILE_URL || "https://platform.example/profile";
 
+/** Poppy's UCP checkout, proxied through the UI so it reuses the shopper's session. */
+export const POPPY_CHECKOUT_ENDPOINT = "/api/poppy/checkout";
+
 export interface ProtocolSessionRef {
   sessionId: string | null;
   contextId?: string | null;
   paymentHandlerId?: string | null;
+  ucpEndpoint?: string;
 }
 
 interface UCPA2ATotal {
@@ -70,6 +75,8 @@ interface UCPA2ALineItem {
   };
   quantity: number;
   totals: UCPA2ATotal[];
+  /** The merchant's promotion agent decision (a merchant extension on UCP line items). */
+  promotion?: PromotionMetadata | null;
 }
 
 interface UCPA2AMessage {
@@ -197,9 +204,9 @@ function getMerchantHeaders(idempotencyKey?: string): HeadersInit {
   return headers;
 }
 
-function getUCPHeaders(idempotencyKey: string): HeadersInit {
+function getUCPHeaders(idempotencyKey: string, profileUrl: string): HeadersInit {
   const headers = getMerchantHeaders(idempotencyKey) as Record<string, string>;
-  headers["UCP-Agent"] = `profile="${UCP_PLATFORM_PROFILE_URL}"`;
+  headers["UCP-Agent"] = `profile="${profileUrl}"`;
   headers["X-A2A-Extensions"] = UCP_A2A_EXTENSION_URL;
   return headers;
 }
@@ -312,7 +319,8 @@ function mapUCPMessages(messages: UCPA2AMessage[]): Message[] {
 
 function normalizeUCPCheckout(
   checkout: UCPA2ACheckout,
-  contextId: string
+  contextId: string,
+  profileUrl: string
 ): CheckoutSessionResponse {
   const handlerNamespaces = Object.keys(checkout.ucp?.payment_handlers ?? {});
   const handlerIds = Object.values(checkout.ucp?.payment_handlers ?? {})
@@ -334,12 +342,13 @@ function normalizeUCPCheckout(
       },
       name: item.item.title,
       base_amount: baseAmount,
-      // UCP line items do not currently include promotion metadata in this phase.
-      // Infer effective discount from base price vs subtotal so UI activity remains accurate.
+      // The effective discount comes from base price vs subtotal; the agent's
+      // decision, when the merchant sends it, explains that discount.
       discount: inferredDiscount,
       subtotal,
       tax,
       total,
+      ...(item.promotion ? { promotion: item.promotion } : {}),
     };
   });
 
@@ -389,7 +398,7 @@ function normalizeUCPCheckout(
     protocol: "ucp",
     ucpContextId: contextId,
     ucpRawStatus: checkout.status,
-    ucpPlatformProfileUrl: UCP_PLATFORM_PROFILE_URL,
+    ucpPlatformProfileUrl: profileUrl,
     ...(handlerIds.length > 0 ? { ucpPaymentHandlerIds: handlerIds } : {}),
     ...(handlerNamespaces.length > 0 ? { ucpPaymentHandlerNamespaces: handlerNamespaces } : {}),
     ...(negotiatedHandlerId ? { ucpPaymentHandlerId: negotiatedHandlerId } : {}),
@@ -478,12 +487,21 @@ function buildA2AMessage(
 async function postA2AAction(
   action: string,
   data: Record<string, unknown>,
-  contextId?: string | null,
-  extraParts?: Array<Record<string, unknown>>
+  {
+    contextId,
+    ucpEndpoint = `${API_URL}/a2a`,
+    extraParts,
+  }: Pick<ProtocolSessionRef, "contextId" | "ucpEndpoint"> & {
+    extraParts?: Array<Record<string, unknown>>;
+  } = {}
 ): Promise<CheckoutSessionResponse> {
-  const response = await fetch(`${API_URL}/a2a`, {
+  const profileUrl =
+    ucpEndpoint === POPPY_CHECKOUT_ENDPOINT && !isServer
+      ? new URL("/api/poppy/platform", window.location.origin).href
+      : UCP_PLATFORM_PROFILE_URL;
+  const response = await fetch(ucpEndpoint, {
     method: "POST",
-    headers: getUCPHeaders(generateIdempotencyKey()),
+    headers: getUCPHeaders(generateIdempotencyKey(), profileUrl),
     body: JSON.stringify(buildA2AMessage(action, data, contextId, extraParts)),
   });
 
@@ -507,7 +525,7 @@ async function postA2AAction(
     } satisfies APIError;
   }
 
-  return normalizeUCPCheckout(checkoutData as UCPA2ACheckout, result.contextId);
+  return normalizeUCPCheckout(checkoutData as UCPA2ACheckout, result.contextId, profileUrl);
 }
 
 // =============================================================================
@@ -571,7 +589,7 @@ export async function getCheckoutSessionByProtocol(
     throw Object.assign(new Error(error.message), error);
   }
 
-  return postA2AAction("get_checkout", {}, sessionRef.contextId);
+  return postA2AAction("get_checkout", {}, sessionRef);
 }
 
 /**
@@ -624,7 +642,8 @@ export async function cancelCheckout(sessionId: string): Promise<CheckoutSession
  */
 export async function createCheckoutSessionByProtocol(
   protocol: CheckoutProtocol,
-  request: CreateCheckoutRequest
+  request: CreateCheckoutRequest,
+  ucpEndpoint?: string
 ): Promise<CheckoutSessionResponse> {
   if (protocol === "acp") {
     return createCheckoutSession(request);
@@ -639,12 +658,16 @@ export async function createCheckoutSessionByProtocol(
     } satisfies APIError;
   }
 
-  return postA2AAction("create_checkout", {
-    line_items: request.items.map((item) => ({ item: { id: item.id }, quantity: item.quantity })),
-    buyer: request.buyer,
-    fulfillment_address: request.fulfillment_address,
-    discounts: request.discounts,
-  });
+  return postA2AAction(
+    "create_checkout",
+    {
+      line_items: request.items.map((item) => ({ item: { id: item.id }, quantity: item.quantity })),
+      buyer: request.buyer,
+      fulfillment_address: request.fulfillment_address,
+      discounts: request.discounts,
+    },
+    ucpEndpoint ? { ucpEndpoint } : {}
+  );
 }
 
 /**
@@ -695,7 +718,7 @@ export async function updateCheckoutSessionByProtocol(
     payload.discounts = request.discounts;
   }
 
-  return postA2AAction("update_checkout", payload, sessionRef.contextId);
+  return postA2AAction("update_checkout", payload, sessionRef);
 }
 
 /**
@@ -735,7 +758,7 @@ export async function completeCheckoutByProtocol(
     } satisfies APIError;
   }
 
-  return postA2AAction("complete_checkout", {}, sessionRef.contextId, [
+  const paymentParts = [
     {
       kind: "data",
       data: {
@@ -753,7 +776,8 @@ export async function completeCheckoutByProtocol(
         },
       },
     },
-  ]);
+  ];
+  return postA2AAction("complete_checkout", {}, { ...sessionRef, extraParts: paymentParts });
 }
 
 /**

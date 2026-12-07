@@ -197,7 +197,7 @@ def check_post_purchase() -> None:
         8003,
         {
             "brand_persona": {
-                "company_name": "Acme T-Shirts",
+                "company_name": "Larkfield Supply Co.",
                 "tone": "friendly",
                 "preferred_language": "en",
             },

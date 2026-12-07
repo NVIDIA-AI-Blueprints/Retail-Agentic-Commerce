@@ -25,6 +25,7 @@ This document breaks down the project requirements into discrete, implementable 
 | 15 | [Multi-Language Post-Purchase Messages](./feature-15-multi-language.md) | P2 | Feature 8 | ✅ Complete |
 | 16 | [Apps SDK Integration (Merchant Iframe)](./feature-16-apps-sdk.md) | P1 | Features 7, 9, 13 |  ✅ Complete |
 | 17 | [UCP Protocol Integration](./feature-17-ucp-integration.md) | P1 | Features 3, 4, 5, 6, 7, 8 |  ✅ Complete |
+| 18 | [Merchant Agent and Backoffice Systems](./feature-18-merchant-agent.md) | P1 | Feature 17 | 🟡 In Progress |
 
 ---
 
@@ -76,7 +77,7 @@ Demonstrate alternative merchant-controlled checkout experience.
 Add industry-standard UCP alongside existing ACP implementation.
 
 17. **Feature 17**: UCP Protocol Integration
-    - **Protocol toggle** in Merchant Activity Panel (ACP ↔ UCP tabs)
+    - Merchant Activity Panel ACP and UCP tabs that filter logged requests (the original ACP ↔ UCP toggle was removed)
     - UCP discovery endpoint (`GET /.well-known/ucp`)
     - UCP checkout via `POST /a2a` (`message/send`, JSON-RPC 2.0)
     - **A2A transport only** (REST transport intentionally removed)
@@ -85,8 +86,19 @@ Add industry-standard UCP alongside existing ACP implementation.
     - Merchant Activity Panel tab for UCP/A2A protocol events
     - Shared commerce agents serving both ACP and UCP
     - Payment handler specifications for UCP
-    - **Same client agent flow** - UI unchanged, only backend protocol switches
+    - **Checkout protocol follows the client mode**: Poppy checks out over UCP; the ACP tab and Apps SDK use ACP
     - Scope: Discovery + Checkout (A2A only); other capabilities/transports out of scope
+    - [Poppy shopping demo](./feature-17-ucp-integration.md#poppy-shopping-demo): a shopper's personal agent talks to the merchant over the Personal Agent Protocol (PAP), with Direct Sign-In and approved returns and exchanges
+
+### Phase 7: Merchant Agent and Backoffice Systems (Feature 18)
+Show how a retailer builds the agent that answers personal agents against its own systems.
+
+18. **Feature 18**: Merchant Agent and Backoffice Systems
+    - ReAct merchant agent (LangGraph, Nemotron) with seven tools, served by the `merchant` agent profile on port 8007
+    - Tools read a mock backoffice (OMS, returns quotes, pricing, policy) and open support cases; the customer is bound in code from the verified PAP session
+    - Eligible return and exchange quotes become PAP Operations v3 proposals
+    - Merchant code reserves inventory, records order changes, and issues refunds only after the shopper approves, with idempotency keys
+    - Mock backoffice at `/backoffice` (JSON fixtures and SQLite), replaceable by pointing `BACKOFFICE_URL` at your own systems
 
 ---
 

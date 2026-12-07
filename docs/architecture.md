@@ -13,12 +13,15 @@
 ### Draft Content: High-Level Overview
 
 **1. Technical Summary**
-The **Intelligent Commerce Middleware** is a Python **3.12+**-based reference architecture designed to host autonomous merchant agents. It exposes **two protocol implementations**:
+The **Intelligent Commerce Middleware** is a Python **3.12+**-based reference architecture designed to host autonomous merchant agents. The demo client has **three modes**, each using a different protocol path:
 
-1. **ACP (Agentic Commerce Protocol)** - Five RESTful endpoints compliant with v2026-01-16
-2. **UCP (Universal Commerce Protocol)** - Industry-standard protocol aligned to v2026-01-11 (Discovery + Checkout, REST only in this project)
+1. **Poppy (PAP)** - A shopper's personal agent talks to the merchant's agent over the Personal Agent Protocol (discovery, Direct Sign-In, conversations, and approvals), then checks out over UCP. The merchant agent's tools read mock backoffice systems; see [Feature 18](features/feature-18-merchant-agent.md).
+2. **ACP (Agentic Commerce Protocol)** - Five RESTful endpoints compliant with v2026-01-16
+3. **Apps SDK** - A merchant-owned MCP widget that checks out over ACP
 
-Both protocols share commerce agent services and merchant business logic. The services call NVIDIA NIM through LangChain. LangGraph runs the tool loop for search. The recommendation service runs User Understanding and NLI concurrently before synthesizing context and ranking products.
+The merchant also implements **UCP (Universal Commerce Protocol)**, aligned to v2026-01-11 (Discovery + Checkout over A2A JSON-RPC), which Poppy uses for checkout.
+
+All modes share commerce agent services and merchant business logic. The services call NVIDIA NIM through LangChain. LangGraph runs the tool loops for search and the merchant agent. The recommendation service runs User Understanding and NLI concurrently before synthesizing context and ranking products.
 
 **Simulator (demo client)**
 We will also build a **client agent simulator** that plays the "client" role:
@@ -34,7 +37,14 @@ graph TD
     subgraph "Consumer Interface"
         A[Client Agent Simulator]
         J[Product Cards UI]
-        TABS[Mode: Native ACP | Apps SDK]
+        TABS[Mode: Poppy | ACP | Apps SDK]
+    end
+
+    subgraph "Poppy Mode (PAP)"
+        POPPY[Poppy Agent - shopper's personal agent]
+        PAP_ROUTER[PAP Endpoints: discovery, sign-in, conversations]
+        MAGENT[Merchant Agent - ReAct tools]
+        BACKOFFICE[Mock Backoffice: OMS, returns, pricing, support]
     end
 
     subgraph "Apps SDK Mode"
@@ -69,7 +79,8 @@ graph TD
         K2[Middle: Merchant Activity Panel]
         K2_ACP[ACP Tab]
         K2_UCP[UCP Tab]
-        K2 --> K2_ACP & K2_UCP
+        K2_PAP[PAP Tab]
+        K2 --> K2_ACP & K2_UCP & K2_PAP
         K3[Right: Agent Activity]
     end
 
@@ -86,11 +97,18 @@ graph TD
     A -->|UI resources| J
     A -->|Mode switch| TABS
     TABS -->|Apps SDK| MERCHANT_IFRAME
+    TABS -->|Poppy| POPPY
+    POPPY -->|PAP messages| PAP_ROUTER
+    PAP_ROUTER --> MAGENT
+    MAGENT -->|reads, quotes, support cases| BACKOFFICE
+    PAP_ROUTER -->|approved changes| BACKOFFICE
+    POPPY -->|UCP checkout| UCP_ROUTER
+    PAP_ROUTER -.->|Merchant timeline| K2_PAP
     MERCHANT_IFRAME --> LOYALTY & REC_CAROUSEL & SHOP_CART
     REC_CAROUSEL -.->|Fetches 3 items| E
     SHOP_CART -->|callTool checkout| ACP_ROUTER
     A -->|ACP REST| ACP_ROUTER
-    A -->|UCP REST + UCP-Agent header| UCP_ROUTER
+    A -->|UCP A2A + UCP-Agent header| UCP_ROUTER
     D & E & F <-->|SQL Queries| G & H & I
     A -.->|Simulation View| K1
     ACP_ROUTER -.->|ACP JSON| K2_ACP
@@ -109,26 +127,7 @@ graph TD
 
 The system implements **both ACP and UCP protocols** to demonstrate how merchants can support multiple commerce standards simultaneously.
 
-**Protocol Toggle:** The Merchant Activity Panel has a tab switcher (ACP | UCP) that determines which backend protocol is used. The **client agent flow remains unchanged** - same product cards, checkout modal, and shipping selection. Only the backend endpoints and protocol format change based on the toggle.
-
-```
-┌─────────────────────────────────────────────────────────────────────────┐
-│                        PROTOCOL TOGGLE BEHAVIOR                          │
-│                                                                          │
-│   Merchant Panel Toggle                                                  │
-│   ┌────────────────┬────────────────┐                                   │
-│   │     [ACP]      │     [UCP]      │                                   │
-│   └───────┬────────┴────────┬───────┘                                   │
-│           │                 │                                            │
-│           ▼                 ▼                                            │
-│   POST /checkout_sessions   POST /checkout-sessions (REST)              │
-│   (underscore, REST)        OR a2a.ucp.checkout.create (A2A)            │
-│                                                                          │
-│   ✓ Same Client Agent UI   ✓ Same Client Agent UI                       │
-│   ✓ Same Agents        ✓ Same Agents                            │
-│   ✓ Same PSP Payments      ✓ Same PSP Payments                          │
-└─────────────────────────────────────────────────────────────────────────┘
-```
+**Merchant inspector:** The PAP tab shows the merchant's protocol timeline for Poppy (read from `/poppy/demo/trace`). The ACP and UCP tabs filter logged checkout requests. The checkout protocol follows the client mode: Poppy uses UCP, and the ACP tab and Apps SDK use ACP.
 
 ```mermaid
 graph TD
@@ -406,7 +405,7 @@ The Post-Purchase Agent uses a **Brand Persona** to generate human-like shipping
 
 ```json
 {
-  "company_name": "Acme T-Shirts",
+  "company_name": "Larkfield Supply Co.",
   "tone": "friendly",
   "preferred_language": "en"
 }
@@ -414,6 +413,6 @@ The Post-Purchase Agent uses a **Brand Persona** to generate human-like shipping
 
 | Field | Type | Description | Example Values |
 | --- | --- | --- | --- |
-| `company_name` | `string` | Brand name for personalized messaging | "Acme T-Shirts" |
+| `company_name` | `string` | Brand name for personalized messaging | "Larkfield Supply Co." |
 | `tone` | `string` | Communication style | "friendly", "professional", "casual", "urgent" |
 | `preferred_language` | `string` | ISO 639-1 language code | "en", "es", "fr" |

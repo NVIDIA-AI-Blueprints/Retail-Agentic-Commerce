@@ -7,6 +7,7 @@ export interface Product {
   name: string;
   description: string;
   basePrice: number; // in cents
+  memberPrice?: number; // in cents, when quoted for the signed-in shopper
   stockCount: number;
   minMargin: number;
   imageUrl: string;

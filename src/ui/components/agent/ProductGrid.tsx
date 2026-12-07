@@ -45,7 +45,7 @@ export function ProductGrid({
 
   return (
     <div
-      className={`grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-5 ${className}`}
+      className={`product-grid grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-5 ${className}`}
       role="list"
       aria-label="Available products"
     >

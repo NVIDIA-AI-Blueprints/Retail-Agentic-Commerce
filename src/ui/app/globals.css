@@ -511,6 +511,275 @@ body {
   background: var(--accent-green-bg);
 }
 
+/* Keep the desktop divider free to extend into the transparent navbar. */
+.commerce-panel-layout {
+  padding: 16px;
+  overflow-y: auto;
+}
+
+@media (min-width: 80rem) {
+  .commerce-panel-layout {
+    padding: 24px var(--gutter-md);
+    overflow: visible;
+  }
+}
+
+.poppy-chat-actions,
+.poppy-chat-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.poppy-chat-account,
+.poppy-chat-secondary-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  color: #f1f5eb;
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.poppy-chat-secondary-button {
+  padding: 7px 10px;
+  cursor: pointer;
+}
+
+.poppy-chat-secondary-button:not(:disabled):hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.poppy-chat-secondary-button:disabled,
+.suggested-prompt:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.glass-content.poppy-chat-content {
+  padding: 14px 14px 16px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+/* An empty status line stays mounted for screen readers but takes no space. */
+.poppy-chat-content > * + :not(:empty) {
+  margin-top: 16px;
+}
+
+.poppy-chat-card {
+  overflow: hidden;
+  border: 1px solid var(--accent-green-border);
+  border-radius: var(--glass-radius-sm);
+  background: #17201a;
+}
+
+.poppy-chat-messages,
+.poppy-chat-card-body {
+  display: grid;
+  gap: 10px;
+}
+
+.poppy-chat-messages:empty {
+  display: none;
+}
+
+.poppy-chat-messages [role="article"] {
+  overflow-wrap: anywhere;
+}
+
+.poppy-chat-card-header {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--accent-green-border);
+  background: #233221;
+  color: #e9f3e6;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.poppy-chat-card-body {
+  padding: 14px;
+  overflow-wrap: anywhere;
+}
+
+/* Retailer sign-in: styled as the retailer's own sign-in screen, not a chat card. */
+.poppy-sign-in {
+  display: grid;
+  gap: 16px;
+  width: min(100%, 360px);
+  margin-inline: auto;
+  padding: 24px 20px 18px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow:
+    0 18px 40px rgba(0, 0, 0, 0.45),
+    0 2px 6px rgba(0, 0, 0, 0.25);
+  color: #1f2933;
+  overflow-wrap: anywhere;
+}
+
+.poppy-sign-in-brand {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  text-align: center;
+}
+
+.poppy-sign-in-mark {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  border-radius: 12px;
+  background: #1f2933;
+  color: #ffffff;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.poppy-sign-in-title {
+  color: #111827;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.poppy-sign-in-scope {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.poppy-sign-in-label {
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.poppy-sign-in-permission {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: #1f2933;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.poppy-sign-in-permission svg {
+  margin-top: 1px;
+  color: #4d7c0f;
+}
+
+.poppy-sign-in-account {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+
+.poppy-sign-in-account > span:last-child {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.poppy-sign-in-avatar {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  background: #e0ecd2;
+  color: #3f6212;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.poppy-sign-in-account-name {
+  color: #111827;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.poppy-sign-in-account-detail {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.poppy-sign-in-primary,
+.poppy-sign-in-secondary {
+  width: 100%;
+  min-height: 42px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.poppy-sign-in-primary {
+  background: #76b900;
+  color: #0b1200;
+}
+
+.poppy-sign-in-primary:not(:disabled):hover {
+  background: #86c91a;
+}
+
+.poppy-sign-in-secondary {
+  margin-top: -8px;
+  background: transparent;
+  color: #475569;
+}
+
+.poppy-sign-in-secondary:not(:disabled):hover {
+  background: #f1f5f9;
+  color: #111827;
+}
+
+.poppy-sign-in-primary:focus-visible,
+.poppy-sign-in-secondary:focus-visible {
+  outline: 2px solid #4d7c0f;
+  outline-offset: 2px;
+}
+
+.poppy-sign-in-primary:disabled,
+.poppy-sign-in-secondary:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.poppy-chat-terms {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: 6px 14px;
+}
+
+.poppy-chat-actions .nv-button {
+  max-width: 100%;
+  min-width: 0;
+  height: auto;
+  min-height: 36px;
+  padding: 8px 12px;
+  white-space: normal;
+}
+
+.chat-composer .nv-button {
+  flex-shrink: 0;
+}
+
 /* Glass Content Area */
 .glass-content {
   padding: 16px;
@@ -753,62 +1022,6 @@ body {
   height: 1px;
   background: var(--glass-border-subtle);
   margin: 12px 0;
-}
-
-/* Glass Timeline */
-.glass-timeline {
-  margin-top: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.glass-event {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  padding: 10px;
-  border-radius: var(--glass-radius-sm);
-  border: 1px solid var(--glass-border-subtle);
-  background: rgba(255, 255, 255, 0.03);
-}
-
-.glass-event .time {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.55);
-  min-width: 72px;
-  padding-top: 1px;
-}
-
-.glass-event .msg {
-  flex: 1;
-  min-width: 0;
-  font-size: 12.5px;
-  color: var(--text-secondary);
-  line-height: 1.35;
-}
-
-.glass-tag {
-  margin-left: auto;
-  font-size: 11px;
-  font-weight: 750;
-  color: rgba(255, 255, 255, 0.75);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.1);
-  white-space: nowrap;
-}
-
-.glass-tag.green {
-  border-color: rgba(118, 185, 0, 0.25);
-  background: rgba(118, 185, 0, 0.08);
-}
-
-.glass-tag.yellow {
-  border-color: rgba(255, 211, 107, 0.25);
-  background: rgba(255, 211, 107, 0.08);
 }
 
 /* ============================================
@@ -1148,4 +1361,321 @@ body {
   background: rgba(239, 68, 68, 0.1);
   color: #ef4444;
   border: 1px solid rgba(239, 68, 68, 0.25);
+}
+
+/* ---------------------------------------------------------------------------
+ * Client agent phone: a generic, unbranded smartphone hosting the agent app.
+ * ------------------------------------------------------------------------- */
+/* The Client Agent panel itself is lighter and softly lit, so the dark phone
+   stands out from it. The phone and its screen keep their own colors. */
+.glass-panel.client-agent-panel {
+  background:
+    radial-gradient(ellipse 75% 55% at 50% 58%, rgba(118, 185, 0, 0.26), transparent 72%),
+    radial-gradient(ellipse 100% 70% at 50% 100%, rgba(255, 255, 255, 0.1), transparent 70%),
+    linear-gradient(180deg, rgba(58, 62, 56, 0.82), rgba(40, 44, 39, 0.78));
+}
+
+.phone-stage {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  justify-content: center;
+  padding: 16px 16px 20px;
+}
+
+.phone-device {
+  position: relative;
+  display: flex;
+  height: 100%;
+  max-height: 880px;
+  aspect-ratio: 9 / 19;
+  max-width: 100%;
+  padding: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 46px;
+  background: linear-gradient(160deg, #2a2d29, #121412 55%, #1c1f1b);
+  box-shadow:
+    0 0 0 2px #0a0b0a,
+    0 0 0 3px rgba(255, 255, 255, 0.14),
+    0 0 48px 6px rgba(118, 185, 0, 0.28),
+    0 24px 60px rgba(0, 0, 0, 0.55),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+}
+
+/* Plain side buttons: power on the right, volume on the left. */
+.phone-device::before,
+.phone-device::after {
+  content: "";
+  position: absolute;
+  width: 3px;
+  border-radius: 2px;
+  background: #2b2e2a;
+}
+
+.phone-device::before {
+  top: 22%;
+  right: -4px;
+  height: 64px;
+}
+
+.phone-device::after {
+  top: 16%;
+  left: -4px;
+  height: 92px;
+}
+
+.phone-screen {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 36px;
+  background: #0f130f;
+  color: #f1f5eb;
+}
+
+.phone-status-bar {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  height: 38px;
+  padding: 0 22px;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.phone-clock {
+  min-width: 40px;
+}
+
+.phone-camera {
+  position: absolute;
+  top: 11px;
+  left: 50%;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #050605;
+  box-shadow: inset 0 0 0 3px #151815;
+  transform: translateX(-50%);
+}
+
+.phone-status-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.phone-status-icons svg {
+  height: 11px;
+  width: auto;
+}
+
+.phone-app {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.phone-home-indicator {
+  flex-shrink: 0;
+  width: 34%;
+  height: 5px;
+  margin: 8px auto 9px;
+  border-radius: 999px;
+  background: rgba(241, 245, 235, 0.55);
+}
+
+.phone-app-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.phone-app-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.phone-app-mark {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: #76b900;
+  color: #0b1200;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.phone-app-title {
+  display: grid;
+  min-width: 0;
+  line-height: 1.2;
+}
+
+.phone-app-title strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.phone-app-title small {
+  color: rgba(241, 245, 235, 0.6);
+  font-size: 11px;
+}
+
+/* Product results sit two to a row, like a shopping app. */
+.phone-app .product-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+/* Checkout opens as a sheet inside the app. */
+.phone-app .panel-modal-overlay {
+  align-items: flex-end;
+  overflow-y: auto;
+  border-radius: 0;
+}
+
+.phone-app .panel-modal-content {
+  width: 100%;
+  max-width: none;
+  margin: 48px 0 0;
+}
+
+/* Sheet content shrinks to the screen; long labels end in an ellipsis. */
+.phone-app .panel-modal-content :where(*) {
+  min-width: 0;
+}
+
+.phone-app .panel-modal-content .nv-select-trigger {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.phone-app .modal-close-button {
+  top: 10px;
+  right: 10px;
+}
+
+/* Apps SDK tab: a chat-style app with the message box at the bottom. */
+.apps-sdk-conversation {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  padding: 14px 14px 10px;
+  overflow-y: auto;
+}
+
+.apps-sdk-conversation > * + :not(:empty) {
+  margin-top: 12px;
+}
+
+.apps-sdk-messages {
+  display: grid;
+  gap: 12px;
+}
+
+.apps-sdk-conversation .merchant-iframe-container {
+  min-height: 360px;
+  border-radius: 14px;
+}
+
+.chat-composer {
+  display: grid;
+  flex-shrink: 0;
+  gap: 8px;
+  padding: 10px 14px 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.phone-app .chat-composer .nv-text-input-root,
+.phone-app .chat-composer .nv-button {
+  border-radius: 999px;
+}
+
+.phone-app .chat-composer .nv-button,
+.phone-app .chat-composer .nv-text-input-element {
+  padding-inline: 16px;
+}
+
+.suggested-prompt-bubble {
+  align-self: flex-start;
+  max-width: 92%;
+  padding: 12px 14px;
+  border-radius: 18px 18px 18px 6px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f1f5eb;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.suggested-prompt-bubble ul {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 0;
+  list-style: none;
+}
+
+.suggested-prompt {
+  width: 100%;
+  padding: 8px 14px;
+  border: 1px solid var(--accent-green-border);
+  border-radius: 999px;
+  background: rgba(118, 185, 0, 0.12);
+  color: #e9f5d8;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.suggested-prompt:not(:disabled):hover {
+  background: rgba(118, 185, 0, 0.24);
+}
+
+.suggested-prompt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.suggested-prompt-chips .suggested-prompt {
+  padding: 5px 12px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.apps-sdk-thinking,
+.apps-sdk-error {
+  font-size: 13px;
+}
+
+.apps-sdk-thinking {
+  color: rgba(241, 245, 235, 0.6);
+}
+
+.apps-sdk-error {
+  color: #fca5a5;
 }

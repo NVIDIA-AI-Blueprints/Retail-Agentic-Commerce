@@ -78,7 +78,7 @@ Post-purchase message request with language:
 POST /api/agents/post-purchase
 {
   "brand_persona": {
-    "company_name": "ACME Store",
+    "company_name": "Larkfield Supply Co.",
     "tone": "friendly",
     "preferred_language": "es"  // Language selection
   },

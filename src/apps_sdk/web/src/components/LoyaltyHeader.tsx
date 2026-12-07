@@ -19,7 +19,7 @@ export function LoyaltyHeader({ user, cartItemCount = 0, onCartClick }: LoyaltyH
       <div className="flex items-center justify-between">
         {/* Store Branding */}
         <span className="text-base font-semibold tracking-tight text-text">
-          NVShop
+          Larkfield
         </span>
 
         {/* User Info + Cart */}

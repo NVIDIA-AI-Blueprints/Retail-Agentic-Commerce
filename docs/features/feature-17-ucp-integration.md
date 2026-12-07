@@ -201,6 +201,8 @@ This keeps protocol behavior stable while moving schema authority to the SDK.
 
 ## User Experience
 
+> **Later change:** The ACP/UCP toggle described in this section was removed when the [Poppy shopping demo](#poppy-shopping-demo) was added. The checkout protocol now follows the client mode: Poppy checks out over UCP, and the ACP tab and Apps SDK use ACP. The merchant panel's ACP and UCP tabs only filter the logged requests.
+
 **The client agent flow remains identical.** The only change is a **protocol toggle** in the Merchant Activity Panel:
 
 ```
@@ -646,6 +648,30 @@ The A2A transport uses JSON-RPC 2.0 for structured agent communication. All UCP 
 
 ---
 
+## Poppy shopping demo
+
+> This section describes a later addition that builds on the UCP checkout above: a shopper's personal agent that talks to the merchant over the Personal Agent Protocol (PAP) and checks out over UCP. The merchant agent and the mock backoffice systems it calls are covered in [Feature 18: Merchant Agent and Backoffice Systems](./feature-18-merchant-agent.md).
+
+The default client tab shows two agents talking over PAP, with Nemotron writing every message. Poppy, the shopper's personal agent, briefs the retailer in the third person, tells the user what it is doing, and interprets the retailer's replies in its own words.
+
+In this demo, Poppy's protocol client runs inside the merchant process (`src/merchant/protocols/poppy/demo.py`) and gets its messages from the Poppy agent service (`poppy` profile, port 8006). It still reaches the merchant only through the public PAP and UCP routes that an external personal agent would use.
+
+**Choosing a retailer.** Poppy keeps a directory of the retailers it can reach; the demo lists one, Larkfield Supply Co. A routing step picks a retailer only when the user's own words name it, or the chat already continues with it, so the model can't choose a store the user never mentioned. Otherwise Poppy answers by itself: it replies to small talk, asks which store a request is for, or says it can't reach a store outside the directory. Poppy then discovers the retailer from its `/.well-known/poppy.json` and checks that the document names the expected domain.
+
+**Merchant agent.** A LangGraph ReAct agent on Nemotron (`merchant` profile, port 8007) answers Poppy. Its tools search the catalog, check member prices, look up orders, ask the returns service whether a return or exchange is eligible, read the store policy, and hand off to support. They read the mock OMS, returns quotes, pricing, and policy, and open support cases; none of them changes an order or moves money. The model only writes the reply; product cards, proposals, and sign-in requests come from tool results. See [Feature 18](./feature-18-merchant-agent.md) for the tools, the backoffice API, and how to replace the mock with your own systems.
+
+**Protocol and checkout.** The demo exchanges signed PAP 1.0 messages and offers Direct Sign-In (OAuth Authorization Code with S256 PKCE) for a seeded member account. The consent card opens in the conversation, and Poppy keeps the access and refresh tokens on the server. Checkout runs over UCP: Poppy calls the merchant's `/a2a` endpoint, the same A2A checkout described above. Every checkout asks the merchant's promotion agent; a signed-in member keeps the quoted member price when it beats the agent's offer. UCP line items carry the agent's decision in an optional `promotion` field, a merchant extension the UCP schema allows.
+
+**Inspecting it.** The merchant panel's **PAP** tab shows a timeline of what the merchant did (discovery, sign-in, proposals, order changes), each step with the agent's tool calls and its HTTP calls. **Agent Activity** streams each PAP message and reply, and the promotion agent's decision at checkout. **Reset chat** starts a new shopper session, which is also a new backoffice customer with fresh orders.
+
+The merchant's OAuth server keeps sign-in state (authorization codes and tokens) in memory, so the demo runs as a single merchant process, and a restart signs the shopper out. Run the UI at `http://localhost:3000` and the merchant at `http://localhost:8000`. For a Docker Compose deployment opened from another host, set `POPPY_PUBLIC_ORIGIN_DOCKER` to the public origin (see [Docker Deployment](../../deploy/docker-deployment.md)).
+
+### Returns and exchanges
+
+Try “Exchange my V-Neck Tee from Larkfield Supply Co. for a medium”. After sign-in, the agent finds the order, asks the returns service for a quote, and attaches it as a [PAP Operations v3 proposal](https://personalagentprotocol.org/docs/1.0/extensions/operations) with the terms and expiration. The shopper approves the exact revision in Poppy. Only then does the merchant (`src/merchant/protocols/poppy/order_service.py`, not the agent) reserve the replacement and record the exchange, or record the return and issue the refund, with idempotency keys, so retrying an approval changes nothing twice. Each order line accepts one return or exchange. The fixture orders also include a final-sale item and an order outside the 30-day window, to show refusals. Refunds and shipments are simulated.
+
+---
+
 ## References
 
 - **UCP Specification**: https://ucp.dev
@@ -654,3 +680,5 @@ The A2A transport uses JSON-RPC 2.0 for structured agent communication. All UCP 
 - **Project PRD**: `docs/PRD.md`
 - **Architecture**: `docs/architecture.md`
 - **GitHub**: https://github.com/Universal-Commerce-Protocol/ucp
+- **Personal Agent Protocol**: https://personalagentprotocol.org
+- **Merchant Agent and Backoffice**: `docs/features/feature-18-merchant-agent.md`

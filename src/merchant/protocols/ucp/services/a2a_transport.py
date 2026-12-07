@@ -37,6 +37,7 @@ from src.merchant.domain.checkout.models import (
     PaymentProviderEnum,
 )
 from src.merchant.domain.checkout.service import (
+    CheckoutPrincipal,
     SessionNotFoundError,
     cancel_checkout_session,
     complete_checkout_session_from_data,
@@ -80,28 +81,36 @@ UCP_AGENT_HEADER = "UCP-Agent"
 # Context-to-Session Mapping (in-memory)
 # ---------------------------------------------------------------------------
 
-_context_sessions: dict[str, str] = {}
-_context_order_webhook_urls: dict[str, str] = {}
+_context_sessions: dict[tuple[CheckoutPrincipal | None, str], str] = {}
+_context_order_webhook_urls: dict[tuple[CheckoutPrincipal | None, str], str] = {}
 
 
-def get_checkout_id_for_context(context_id: str) -> str | None:
+def get_checkout_id_for_context(
+    context_id: str, principal: CheckoutPrincipal | None = None
+) -> str | None:
     """Look up checkout session ID for an A2A contextId."""
-    return _context_sessions.get(context_id)
+    return _context_sessions.get((principal, context_id))
 
 
-def set_checkout_id_for_context(context_id: str, checkout_id: str) -> None:
+def set_checkout_id_for_context(
+    context_id: str, checkout_id: str, principal: CheckoutPrincipal | None = None
+) -> None:
     """Store checkout session ID for an A2A contextId."""
-    _context_sessions[context_id] = checkout_id
+    _context_sessions[principal, context_id] = checkout_id
 
 
-def get_order_webhook_url_for_context(context_id: str) -> str | None:
+def get_order_webhook_url_for_context(
+    context_id: str, principal: CheckoutPrincipal | None = None
+) -> str | None:
     """Look up negotiated order webhook URL for an A2A contextId."""
-    return _context_order_webhook_urls.get(context_id)
+    return _context_order_webhook_urls.get((principal, context_id))
 
 
-def set_order_webhook_url_for_context(context_id: str, webhook_url: str) -> None:
+def set_order_webhook_url_for_context(
+    context_id: str, webhook_url: str, principal: CheckoutPrincipal | None = None
+) -> None:
     """Store negotiated order webhook URL for an A2A contextId."""
-    _context_order_webhook_urls[context_id] = webhook_url
+    _context_order_webhook_urls[principal, context_id] = webhook_url
 
 
 def clear_context_sessions() -> None:
@@ -126,6 +135,8 @@ _A2ANegotiationResult = tuple[
 async def negotiate_a2a_capabilities(
     ucp_agent_header: str,
     request_base_url: str,
+    *,
+    trusted_platform_profile: dict[str, Any] | None = None,
 ) -> _A2ANegotiationResult:
     """Run UCP capability negotiation from UCP-Agent header value.
 
@@ -136,7 +147,11 @@ async def negotiate_a2a_capabilities(
         NegotiationFailureError          -- negotiation failures (JSON-RPC result)
     """
     profile_url = parse_ucp_agent_header(ucp_agent_header)
-    platform_profile = await fetch_platform_profile(profile_url)
+    platform_profile = (
+        trusted_platform_profile
+        if trusted_platform_profile is not None
+        else await fetch_platform_profile(profile_url)
+    )
 
     # Protocol-level version validation
     ucp_block = platform_profile.get("ucp", {})
@@ -248,6 +263,7 @@ async def handle_create(
     negotiated: dict[str, list[UCPCapabilityVersion]],
     payment_handlers: dict[str, list[UCPPaymentHandler]] | None = None,
     order_webhook_url: str | None = None,
+    principal: CheckoutPrincipal | None = None,
 ) -> dict[str, Any]:
     """Handle create_checkout action."""
     items = _extract_line_items(data)
@@ -258,6 +274,9 @@ async def handle_create(
     fulfillment_address = data.get("fulfillment_address")
     discounts = _extract_ucp_discounts_payload(data)
 
+    if principal is not None and get_checkout_id_for_context(context_id, principal):
+        raise ValueError("A checkout already exists for this context")
+
     acp_response = await create_checkout_session_from_data(
         db,
         items=items,
@@ -265,11 +284,12 @@ async def handle_create(
         fulfillment_address=cast(dict[str, Any] | None, fulfillment_address),
         discounts=discounts,
         protocol="ucp",
+        principal=principal,
     )
 
-    set_checkout_id_for_context(context_id, acp_response.id)
+    set_checkout_id_for_context(context_id, acp_response.id, principal)
     if order_webhook_url:
-        set_order_webhook_url_for_context(context_id, order_webhook_url)
+        set_order_webhook_url_for_context(context_id, order_webhook_url, principal)
     return _to_checkout_data_part(acp_response, negotiated, payment_handlers)
 
 
@@ -280,13 +300,14 @@ async def handle_update(
     negotiated: dict[str, list[UCPCapabilityVersion]],
     action: str = "update_checkout",
     payment_handlers: dict[str, list[UCPPaymentHandler]] | None = None,
+    principal: CheckoutPrincipal | None = None,
 ) -> dict[str, Any]:
     """Handle add_to_checkout, remove_from_checkout, and update_checkout."""
-    session_id = get_checkout_id_for_context(context_id)
+    session_id = get_checkout_id_for_context(context_id, principal)
     if not session_id:
         raise SessionNotFoundError(session_id="unknown")
 
-    existing = get_checkout_session(db, session_id)
+    existing = get_checkout_session(db, session_id, principal=principal)
 
     if action == "add_to_checkout":
         product_id = data.get("product_id") or data.get("id")
@@ -358,6 +379,7 @@ async def handle_update(
             str | None, update_kwargs.get("fulfillment_option_id")
         ),
         discounts=cast(dict[str, list[str]] | None, update_kwargs.get("discounts")),
+        principal=principal,
     )
     return _to_checkout_data_part(acp_response, negotiated, payment_handlers)
 
@@ -367,13 +389,14 @@ def handle_get(
     db: Session,
     negotiated: dict[str, list[UCPCapabilityVersion]],
     payment_handlers: dict[str, list[UCPPaymentHandler]] | None = None,
+    principal: CheckoutPrincipal | None = None,
 ) -> dict[str, Any]:
     """Handle get_checkout action."""
-    session_id = get_checkout_id_for_context(context_id)
+    session_id = get_checkout_id_for_context(context_id, principal)
     if not session_id:
         raise SessionNotFoundError(session_id="unknown")
 
-    acp_response = get_checkout_session(db, session_id)
+    acp_response = get_checkout_session(db, session_id, principal=principal)
     return _to_checkout_data_part(acp_response, negotiated, payment_handlers)
 
 
@@ -424,13 +447,14 @@ async def handle_complete(
     negotiated: dict[str, list[UCPCapabilityVersion]],
     payment_handlers: dict[str, list[UCPPaymentHandler]] | None = None,
     fire_background: Any | None = None,
+    principal: CheckoutPrincipal | None = None,
 ) -> dict[str, Any]:
     """Handle complete_checkout action with payment data from DataParts.
 
     Per checkout-a2a.md, payment MUST be submitted as a DataPart with
     key ``a2a.ucp.checkout.payment`` containing an ``instruments`` array.
     """
-    session_id = get_checkout_id_for_context(context_id)
+    session_id = get_checkout_id_for_context(context_id, principal)
     if not session_id:
         raise SessionNotFoundError(session_id="unknown")
 
@@ -466,6 +490,7 @@ async def handle_complete(
         session_id,
         payment_data={"token": token_val, "provider": provider.value},
         buyer=None,
+        principal=principal,
     )
     result = _to_checkout_data_part(acp_response, negotiated, payment_handlers)
 
@@ -474,7 +499,9 @@ async def handle_complete(
             "id": acp_response.order.id,
             "permalink_url": acp_response.order.permalink_url,
         }
-        negotiated_webhook_url = get_order_webhook_url_for_context(context_id)
+        negotiated_webhook_url = get_order_webhook_url_for_context(
+            context_id, principal
+        )
         fallback_webhook_url = get_settings().ucp_order_webhook_url
         webhook_url = negotiated_webhook_url or fallback_webhook_url
 
@@ -503,13 +530,14 @@ def handle_cancel(
     db: Session,
     negotiated: dict[str, list[UCPCapabilityVersion]],
     payment_handlers: dict[str, list[UCPPaymentHandler]] | None = None,
+    principal: CheckoutPrincipal | None = None,
 ) -> dict[str, Any]:
     """Handle cancel_checkout action."""
-    session_id = get_checkout_id_for_context(context_id)
+    session_id = get_checkout_id_for_context(context_id, principal)
     if not session_id:
         raise SessionNotFoundError(session_id="unknown")
 
-    acp_response = cancel_checkout_session(db, session_id)
+    acp_response = cancel_checkout_session(db, session_id, principal=principal)
     return _to_checkout_data_part(acp_response, negotiated, payment_handlers)
 
 
@@ -554,6 +582,7 @@ async def dispatch_action(
     payment_handlers: dict[str, list[UCPPaymentHandler]] | None = None,
     order_webhook_url: str | None = None,
     fire_background: Any | None = None,
+    principal: CheckoutPrincipal | None = None,
 ) -> dict[str, Any]:
     """Route an action string to the appropriate handler.
 
@@ -570,6 +599,7 @@ async def dispatch_action(
             negotiated,
             payment_handlers,
             order_webhook_url=order_webhook_url,
+            principal=principal,
         )
 
     if action in ("add_to_checkout", "remove_from_checkout", "update_checkout"):
@@ -580,10 +610,11 @@ async def dispatch_action(
             negotiated,
             action=action,
             payment_handlers=payment_handlers,
+            principal=principal,
         )
 
     if action == "get_checkout":
-        return handle_get(context_id, db, negotiated, payment_handlers)
+        return handle_get(context_id, db, negotiated, payment_handlers, principal)
 
     if action == "complete_checkout":
         return await handle_complete(
@@ -593,7 +624,8 @@ async def dispatch_action(
             negotiated,
             payment_handlers,
             fire_background=fire_background,
+            principal=principal,
         )
 
     # cancel_checkout
-    return handle_cancel(context_id, db, negotiated, payment_handlers)
+    return handle_cancel(context_id, db, negotiated, payment_handlers, principal)

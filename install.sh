@@ -5,7 +5,7 @@ set -euo pipefail
 # install.sh — Local development setup for Retail Agentic Commerce
 #
 # Starts Docker infrastructure (Milvus, Phoenix, MinIO), installs dependencies,
-# seeds the vector database, starts all 8 services in background, verifies health.
+# seeds the vector database, starts all 10 services in background, verifies health.
 # Usage: ./install.sh
 # Stop:  ./stop.sh
 # =============================================================================
@@ -286,6 +286,12 @@ start_service "recommendation-agent" 8004 \
 start_service "search-agent" 8005 \
     "$AGENTS_VENV/bin/python" -m commerce_agents search --host localhost --port 8005
 
+start_service "poppy-agent" 8006 \
+    "$AGENTS_VENV/bin/python" -m commerce_agents poppy --host localhost --port 8006
+
+start_service "merchant-agent" 8007 \
+    "$AGENTS_VENV/bin/python" -m commerce_agents merchant --host localhost --port 8007
+
 # --- UI (Next.js dev server) ---
 cd "$UI_DIR"
 pnpm dev > "$LOG_DIR/ui.log" 2>&1 &
@@ -308,9 +314,9 @@ sleep 15
 printf "\n${BOLD}%-25s %-6s %-8s %s${NC}\n" "SERVICE" "PORT" "STATUS" "PID"
 printf "%-25s %-6s %-8s %s\n"  "-------" "----" "------" "---"
 
-HEALTH_ENDPOINTS_NAMES=( "merchant" "psp" "apps-sdk" "promotion-agent" "post-purchase-agent" "recommendation-agent" "search-agent" "ui" )
-HEALTH_ENDPOINTS_PORTS=( 8000       8001  2091       8002              8003                  8004                   8005           3000 )
-HEALTH_ENDPOINTS_PATHS=( "/health"  "/health" "/health" "/health"      "/health"             "/health"              "/health"      "/" )
+HEALTH_ENDPOINTS_NAMES=( "merchant" "psp" "apps-sdk" "promotion-agent" "post-purchase-agent" "recommendation-agent" "search-agent" "poppy-agent" "merchant-agent" "ui" )
+HEALTH_ENDPOINTS_PORTS=( 8000       8001  2091       8002              8003                  8004                   8005           8006          8007             3000 )
+HEALTH_ENDPOINTS_PATHS=( "/health"  "/health" "/health" "/health"      "/health"             "/health"              "/health"      "/health"     "/health"        "/" )
 
 ALL_HEALTHY=true
 

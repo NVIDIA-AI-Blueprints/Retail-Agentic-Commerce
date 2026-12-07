@@ -45,7 +45,7 @@ export function ProductCard({ product, onBuy }: ProductCardProps) {
       onKeyDown={handleKeyDown}
       tabIndex={0}
       role="button"
-      aria-label={`Select ${product.name} - ${formatCurrency(product.basePrice)}`}
+      aria-label={`Select ${product.name} - ${formatCurrency(product.memberPrice ?? product.basePrice)}${product.memberPrice !== undefined ? " member price" : ""}`}
     >
       {/* Product Image */}
       <div className="aspect-square w-full bg-[#c8c8d0] overflow-hidden relative rounded-t-xl">
@@ -68,13 +68,27 @@ export function ProductCard({ product, onBuy }: ProductCardProps) {
           <Text kind="label/semibold/md" className="text-gray-900">
             {product.name}
           </Text>
-          <Text kind="body/regular/sm" className="text-gray-600">
-            {product.variant} - {product.size}
-          </Text>
-          <div className="pt-1">
-            <Text kind="label/bold/md" className="text-gray-900">
-              {formatCurrency(product.basePrice)}
+          {(product.variant || product.size) && (
+            <Text kind="body/regular/sm" className="text-gray-600">
+              {[product.variant, product.size].filter(Boolean).join(" - ")}
             </Text>
+          )}
+          <div className="pt-1">
+            {product.memberPrice !== undefined ? (
+              <>
+                <span className="mr-2 text-xs text-gray-600 line-through">
+                  {formatCurrency(product.basePrice)}
+                </span>
+                <Text kind="label/bold/md" className="text-gray-900">
+                  {formatCurrency(product.memberPrice)}
+                </Text>
+                <span className="block text-xs font-semibold text-green-800">Member price</span>
+              </>
+            ) : (
+              <Text kind="label/bold/md" className="text-gray-900">
+                {formatCurrency(product.basePrice)}
+              </Text>
+            )}
           </div>
         </Stack>
       </div>

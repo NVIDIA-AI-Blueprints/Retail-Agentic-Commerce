@@ -1,0 +1,9 @@
+{
+  "_comment": "Units available by SKU and size. Missing SKUs have no stock.",
+  "stock": {
+    "TS-001-S": 12, "TS-001-M": 9, "TS-001-L": 7, "TS-001-XL": 4,
+    "TS-002-S": 6, "TS-002-M": 8, "TS-002-L": 5, "TS-002-XL": 0,
+    "TS-003-S": 5, "TS-003-M": 5, "TS-003-L": 5, "TS-003-XL": 5,
+    "OW-001-S": 3, "OW-001-M": 2, "OW-001-L": 4, "OW-001-XL": 1
+  }
+}

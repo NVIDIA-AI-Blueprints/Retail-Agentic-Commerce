@@ -991,7 +991,7 @@ The `shipping_update` event is an extension for delivering post-purchase message
     "status": "order_shipped",
     "language": "en",
     "subject": "Your Classic Tee is on its way! 🚚",
-    "message": "Hey John! Great news - your Classic Tee is on its way!\n\nTrack your package: https://track.example.com/abc123\n\n- The Acme T-Shirts Team",
+    "message": "Hey John! Great news - your Classic Tee is on its way!\n\nTrack your package: https://track.example.com/abc123\n\n- The Larkfield Supply Co. Team",
     "tracking_url": "https://track.example.com/abc123"
   }
 }

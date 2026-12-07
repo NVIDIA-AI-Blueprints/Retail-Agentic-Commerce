@@ -137,33 +137,3 @@ async def test_recommendation_runs_both_model_calls_before_context_summary() -> 
         "after_alignment_filter": 2,
         "final_ranked": 2,
     }
-
-
-@pytest.mark.asyncio
-async def test_recommendation_continues_when_one_analysis_fails() -> None:
-    summarize_context = AsyncMock(return_value='{"filtered_candidates":[]}')
-    rank_items = AsyncMock(return_value="Invalid ranker JSON")
-    output = await recommend(
-        "Complement my T-shirt",
-        retrieve=AsyncMock(return_value=[]),
-        understand_user=AsyncMock(return_value='{"user_intent":"complete an outfit"}'),
-        score_alignment=AsyncMock(side_effect=RuntimeError("provider unavailable")),
-        summarize_context=summarize_context,
-        rank_items=rank_items,
-    )
-
-    summarize_context.assert_awaited_once_with(
-        'user_understanding_agent:\n{"user_intent":"complete an outfit"}\n\n'
-        "nli_agent:\nERROR: RuntimeError"
-    )
-    rank_items.assert_awaited_once_with('{"filtered_candidates":[]}')
-    assert json.loads(output) == {
-        "recommendations": [],
-        "user_intent": "",
-        "pipeline_trace": {
-            "candidates_received": 0,
-            "after_alignment_filter": 0,
-            "final_ranked": 0,
-        },
-        "message": "No suitable cross-sell recommendations for current cart",
-    }

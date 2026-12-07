@@ -1,8 +1,8 @@
 [
   {
     "id": "pp_001",
-    "question": "{\"brand_persona\": {\"company_name\": \"Acme T-Shirts\", \"tone\": \"friendly\", \"preferred_language\": \"en\"}, \"order\": {\"order_id\": \"order_001\", \"customer_name\": \"Sarah\", \"items\": [{\"name\": \"Classic Tee\", \"quantity\": 2}], \"tracking_url\": null, \"estimated_delivery\": \"2026-02-25\"}, \"status\": \"order_confirmed\"}",
-    "answer": "JSON with order_id, status order_confirmed, language en, a friendly English subject line, and a warm message confirming the order for 2 Classic Tees signed by Acme T-Shirts"
+    "question": "{\"brand_persona\": {\"company_name\": \"Larkfield Supply Co.\", \"tone\": \"friendly\", \"preferred_language\": \"en\"}, \"order\": {\"order_id\": \"order_001\", \"customer_name\": \"Sarah\", \"items\": [{\"name\": \"Classic Tee\", \"quantity\": 2}], \"tracking_url\": null, \"estimated_delivery\": \"2026-02-25\"}, \"status\": \"order_confirmed\"}",
+    "answer": "JSON with order_id, status order_confirmed, language en, a friendly English subject line, and a warm message confirming the order for 2 Classic Tees signed by Larkfield Supply Co."
   },
   {
     "id": "pp_002",

@@ -193,7 +193,7 @@ async def trigger_post_purchase_flow_ucp(
 
     request: ShippingMessageRequest = {
         "brand_persona": {
-            "company_name": "NVShop",
+            "company_name": "Larkfield Supply Co.",
             "tone": "friendly",
             "preferred_language": lang.value,
         },
@@ -201,7 +201,7 @@ async def trigger_post_purchase_flow_ucp(
             "order_id": order_id,
             "customer_name": customer_name,
             "items": items,
-            "tracking_url": f"https://track.nvshop.demo/orders/{order_id}",
+            "tracking_url": f"https://track.larkfield.example/orders/{order_id}",
             "estimated_delivery": None,
         },
         "status": ShippingStatus.ORDER_CONFIRMED.value,
@@ -222,7 +222,7 @@ async def trigger_post_purchase_flow_ucp(
         message_subject=response["subject"],
         message_body=response["message"],
         status=response["status"],
-        tracking_url=f"https://track.nvshop.demo/orders/{order_id}",
+        tracking_url=f"https://track.larkfield.example/orders/{order_id}",
         negotiated=negotiated,
     )
     success = await send_ucp_order_webhook(event=event, webhook_url=webhook_url)

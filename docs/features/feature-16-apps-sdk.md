@@ -312,7 +312,7 @@ export async function GET(request: Request) {
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│  🏪 ACME Store                          👤 John | 🏆 1,250 pts  │
+│  🏪 Larkfield Supply Co.                👤 John | 🏆 1,250 pts  │
 ├─────────────────────────────────────────────────────────────────┤
 │                                                                 │
 │  ✨ RECOMMENDED FOR YOU                                         │

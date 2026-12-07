@@ -77,7 +77,7 @@ describe("CheckoutCard", () => {
 
   it("renders the brand name", () => {
     render(<CheckoutCard checkout={mockCheckout} />);
-    expect(screen.getByText("NVShop")).toBeInTheDocument();
+    expect(screen.getByText("Larkfield Supply Co.")).toBeInTheDocument();
   });
 
   it("renders the line item name", () => {

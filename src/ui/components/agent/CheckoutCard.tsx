@@ -200,7 +200,7 @@ export function CheckoutCard({
             <CreditCard className="w-4 h-4 text-inverse-brand" />
           </div>
           <Text kind="label/bold/md" className="text-primary">
-            NVShop
+            Larkfield Supply Co.
           </Text>
           {/* Status indicator */}
           {!isReadyForPayment && !isProcessing && (
@@ -393,7 +393,9 @@ export function CheckoutCard({
               className="bg-[#76b900]/15 rounded-md px-2 py-1.5 -mx-2 border border-[#76b900]/30"
             >
               <Flex align="center" gap="1">
-                <span className="text-brand text-xs font-semibold">SAVINGS</span>
+                <span className="text-brand text-xs font-semibold">
+                  {product?.memberPrice !== undefined ? "MEMBER SAVINGS" : "SAVINGS"}
+                </span>
               </Flex>
               <Text kind="label/semibold/sm" className="text-brand">
                 -{formatCurrency(discount)}

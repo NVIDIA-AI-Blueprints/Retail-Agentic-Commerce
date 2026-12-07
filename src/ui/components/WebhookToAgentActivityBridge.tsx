@@ -82,7 +82,8 @@ export function WebhookToAgentActivityBridge() {
       "webhook_post",
       "POST",
       webhookEndpoint,
-      `Shipping update: ${shippingData.status}`
+      `Shipping update: ${shippingData.status}`,
+      event.protocol ?? "acp"
     );
     completeEventRef.current(
       acpEventId,

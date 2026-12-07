@@ -283,7 +283,8 @@ def _parse_agent_response(raw_result: Any) -> dict[str, Any]:
 
 
 def _is_retryable_agent_response(response: httpx.Response) -> bool:
-    """Return whether NAT surfaced a transient inference rate limit as 422."""
+    """Return whether the agent reported a transient failure (rate limit, timeout,
+    or unusable model output) as 422."""
     if response.status_code != 422:
         return False
 
@@ -377,36 +378,21 @@ async def _call_recommendation_agent_uncached(
     cart_items: list[CartItemInput],
 ) -> dict[str, Any]:
     """Call and enrich one independent ARAG recommendation workflow."""
-    agent_cart_items = [
-        {
-            "product_id": product_id,
-            "name": product_name,
-            "category": "apparel",
-            "price": 2500,  # Default price, could be passed in
-        }
+    # Send only what the shopper actually has: the product they're viewing and
+    # their cart, once each. No invented category, price, or browsing history; the
+    # agent reads categories from the catalog it retrieves.
+    agent_cart_items: list[dict[str, Any]] = [
+        {"product_id": product_id, "name": product_name}
     ]
-
     for item in cart_items:
+        if item.product_id == product_id:
+            agent_cart_items[0]["price"] = item.price
+            continue
         agent_cart_items.append(
-            {
-                "product_id": item.product_id,
-                "name": item.name,
-                "category": "apparel",
-                "price": item.price,
-            }
+            {"product_id": item.product_id, "name": item.name, "price": item.price}
         )
 
-    payload = {
-        "input_message": json.dumps(
-            {
-                "cart_items": agent_cart_items,
-                "session_context": {
-                    "browse_history": ["casual wear", "t-shirts"],
-                    "price_range_viewed": [2000, 5000],
-                },
-            }
-        )
-    }
+    payload = {"input_message": json.dumps({"cart_items": agent_cart_items})}
 
     deadline = time.monotonic() + RECOMMENDATION_AGENT_TIMEOUT_SECONDS
 

@@ -7,7 +7,7 @@ Use this when you want faster iteration outside the full Docker runtime. Service
 The fastest way to get running locally:
 
 ```bash
-./install.sh   # install deps + start all 8 services
+./install.sh   # install deps + start all 10 services
 ./stop.sh      # stop everything
 ```
 
@@ -41,6 +41,8 @@ curl http://localhost:8002/health   # promotion
 curl http://localhost:8003/health   # post-purchase
 curl http://localhost:8004/health   # recommendation
 curl http://localhost:8005/health   # search
+curl http://localhost:8006/health   # Poppy
+curl http://localhost:8007/health   # merchant agent
 ```
 
 ## Access URLs
@@ -99,6 +101,8 @@ uv run --project src/agents --frozen --env-file .env python -m commerce_agents p
 uv run --project src/agents --frozen --env-file .env python -m commerce_agents post-purchase --port 8003
 uv run --project src/agents --frozen --env-file .env python -m commerce_agents recommendation --port 8004
 uv run --project src/agents --frozen --env-file .env python -m commerce_agents search --port 8005
+uv run --project src/agents --frozen --env-file .env python -m commerce_agents poppy --port 8006
+uv run --project src/agents --frozen --env-file .env python -m commerce_agents merchant --port 8007
 ```
 
 See the [agent integration guide](../src/agents/README.md) for configuration and evaluation.

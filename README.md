@@ -10,7 +10,9 @@
 
 </div>
 
-A reference implementation of the Agentic Commerce Protocol (ACP) and Universal Commerce Protocol (UCP), built for merchant-controlled checkout, payments, and agent orchestration.
+A reference implementation of the Agentic Commerce Protocol (ACP), Universal Commerce Protocol (UCP), and Personal Agent Protocol (PAP), built for merchant-controlled checkout, payments, and agent orchestration.
+
+The [Personal Agent Protocol specification](https://personalagentprotocol.org) calls the protocol "Poppy" for short; this repo abbreviates it as PAP and uses "Poppy" as the name of the demo's shopper agent.
 
 ## Architecture
 
@@ -18,18 +20,20 @@ A reference implementation of the Agentic Commerce Protocol (ACP) and Universal 
 
 ## What You Get
 
-- Merchant API (ACP + UCP discovery/A2A)
+- Merchant API (ACP, UCP discovery/A2A, and PAP conversations with sign-in and approvals)
 - PSP service for delegated payment flows
 - Apps SDK MCP server + widget
 - Commerce agents for promotion, recommendations, search, and post-purchase messaging using LangChain and LangGraph
-- Demo UI with protocol and agent activity panels
+- Poppy, a personal shopping agent that talks to the merchant's agent over PAP, with returns and exchanges the shopper approves
+- A ReAct merchant agent whose tools read replaceable mock backoffice systems (orders, return quotes, pricing, store policy) and open support cases; inventory reservations, order changes, and refunds run in merchant code only after the shopper approves
+- Demo UI: a phone client (Poppy, ACP, and an Apps SDK chat) next to merchant and agent activity panels
 
 ## Architecture (Default Deployment)
 
 ```mermaid
 flowchart TB
     subgraph Client["Client Layer"]
-        CA[🤖 Client Agent]
+        CA["📱 Client Agent<br/>(Poppy · ACP · Apps SDK chat)"]
         subgraph Webhooks["UI Webhook Receivers"]
             WH_ACP["/api/webhooks/acp"]
             WH_UCP["/api/webhooks/ucp"]
@@ -39,6 +43,12 @@ flowchart TB
 
     subgraph Integration["Integration Options"]
         direction LR
+        subgraph PAPL["Personal Agent Protocol Layer"]
+            PAP1["PAP: /.well-known/poppy.json"]
+            PAP2["PAP: Direct Sign-In<br/>(OAuth + PKCE)"]
+            PAP3["PAP: /poppy/conversations<br/>(Operations v3 approvals)"]
+        end
+
         subgraph SDK["Apps SDK Layer"]
             MCP["📦 Apps SDK MCP Server<br/>(Port 2091)"]
             subgraph tools["Entry Point"]
@@ -66,7 +76,12 @@ flowchart TB
         subgraph merchant_features["Merchant Features"]
             M1[Products & Sessions]
             M2[Checkout & Promotions]
-            M3[Orders & Recommendations]
+            M3[Approved Returns & Exchanges]
+        end
+
+        subgraph backoffice["Mock Backoffice (/backoffice)"]
+            B1[OMS · Inventory · Returns]
+            B2[Pricing · Payments · Support]
         end
         
         subgraph psp_features["PSP Features"]
@@ -81,6 +96,8 @@ flowchart TB
         POST["📨 Post-Purchase Agent<br/>(Port 8003)"]
         RECS["🔍 Recommendation Agent<br/>(Port 8004)"]
         SEARCH["🔎 Search Agent<br/>(Port 8005)"]
+        POPPY["🤝 Poppy Agent<br/>(Port 8006)<br/>shopper's personal agent"]
+        MAGENT["🛍️ Merchant Agent<br/>(Port 8007)<br/>ReAct agent with<br/>backoffice tools"]
     end
 
     subgraph NIMs["NVIDIA NIMs"]
@@ -93,6 +110,13 @@ flowchart TB
         MILVUS[("🧠 Milvus<br/>Vector DB")]
     end
 
+    CA -->|PAP| PAP1
+    CA -->|PAP| PAP2
+    CA -->|PAP| PAP3
+    PAP1 --> MERCHANT
+    PAP2 --> MERCHANT
+    PAP3 --> MERCHANT
+    CA -->|Apps SDK assistant| POPPY
     CA -->|MCP| MCP
     CA -->|REST| ACP
     CA -->|A2A JSON-RPC| UCP
@@ -110,7 +134,12 @@ flowchart TB
     MERCHANT --> POST
     MERCHANT --> RECS
     MERCHANT --> SEARCH
+    MERCHANT -->|"bundled demo Poppy client<br/>runs in the merchant process"| POPPY
     MERCHANT --> SQLITE
+    MERCHANT -->|fulfill approved changes| backoffice
+    MERCHANT --> MAGENT
+    MAGENT -->|"tool calls<br/>(reads, quotes, support cases)"| backoffice
+    backoffice --> SQLITE
     MERCHANT -->|ACP post-purchase webhook| WH_ACP
     MERCHANT -->|UCP order webhook| WH_UCP
     WH_ACP --> BRIDGE
@@ -122,9 +151,13 @@ flowchart TB
     RECS --> EMBED
     SEARCH --> LLM
     SEARCH --> EMBED
+    POPPY --> LLM
+    MAGENT --> LLM
+    MAGENT --> EMBED
     EMBED --> MILVUS
     RECS --> MILVUS
     SEARCH --> MILVUS
+    MAGENT --> MILVUS
 ```
 
 ## Quick Start (Codex, Claude Code)
@@ -165,7 +198,7 @@ In Codex or Claude Code, simply run: `/setup`
 Quick local start:
 
 ```bash
-./install.sh   # install deps + start all 8 services
+./install.sh   # install deps + start all 10 services
 ./stop.sh      # stop everything
 ```
 ## Hardware Requirements (Local NIM Deployment)
@@ -174,7 +207,7 @@ Local NIM deployment requires NVIDIA GPUs to host the inference models. The foll
 
 | Model | Purpose | Minimum GPU | Recommended GPU |
 |-------|---------|-------------|-----------------|
-| [Nemotron-3.5-Lightning-30B-A3B](https://build.nvidia.com/nvidia/nemotron-3.5-lightning-30b-a3b) | LLM — prompt planning, recommendations, search, promotions | 1× A100 (80 GB) | 1× H100 (80 GB) |
+| [Nemotron-3.5-Lightning-30B-A3B](https://build.nvidia.com/nvidia/nemotron-3.5-lightning-30b-a3b) | LLM — Poppy and merchant conversations, recommendations, search, promotions | 1× A100 (80 GB) | 1× H100 (80 GB) |
 | [Nemotron-3.5-Embed-1B](https://build.nvidia.com/nvidia/nemotron-3_5-embed-1b/modelcard) | Embedding — semantic search and product retrieval | 1× A100 (80 GB) | 1× H100 (80 GB) |
 
 **Total:** 2× A100 (80 GB) minimum, 2× H100 (80 GB) recommended for best performance.
@@ -217,6 +250,9 @@ docs/
 - [ACP Spec](docs/specs/acp-spec.md)
 - [UCP Spec](docs/specs/ucp-spec.md)
 - [Apps SDK Spec](docs/specs/apps-sdk-spec.md)
+- [Personal Agent Protocol Spec](https://personalagentprotocol.org)
+- [Poppy (PAP) Demo](docs/features/feature-17-ucp-integration.md#poppy-shopping-demo)
+- [Merchant Agent and Backoffice](docs/features/feature-18-merchant-agent.md)
 - [Agent Integration](src/agents/README.md)
 
 ## License

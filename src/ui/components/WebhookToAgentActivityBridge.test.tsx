@@ -100,7 +100,8 @@ describe("WebhookToAgentActivityBridge", () => {
       "webhook_post",
       "POST",
       "/api/webhooks/acp",
-      "Shipping update: order_shipped"
+      "Shipping update: order_shipped",
+      "acp"
     );
   });
 
@@ -138,7 +139,8 @@ describe("WebhookToAgentActivityBridge", () => {
         "webhook_post",
         "POST",
         "/api/webhooks/ucp",
-        "Shipping update: delivered"
+        "Shipping update: delivered",
+        "ucp"
       );
     });
   });

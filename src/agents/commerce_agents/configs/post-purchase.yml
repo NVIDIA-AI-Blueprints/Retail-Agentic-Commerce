@@ -20,7 +20,7 @@ stages:
       \ URL when status is \"order_shipped\" or \"out_for_delivery\"\n4. You MUST sign the message with\
       \ the company name\n5. Your response MUST be valid JSON only - no additional text\n\nINPUT FORMAT\
       \ (provided by the merchant system):\nYou will receive a JSON object with:\n- brand_persona:\n \
-      \   - company_name: The retailer's name (e.g., \"Acme T-Shirts\")\n    - tone: \"friendly\", \"\
+      \   - company_name: The retailer's name (e.g., \"Larkfield Supply Co.\")\n    - tone: \"friendly\", \"\
       professional\", \"casual\", or \"urgent\"\n    - preferred_language: \"en\" (English), \"es\" (Spanish),\
       \ or \"fr\" (French)\n- order:\n    - order_id: Order identifier\n    - customer_name: Customer's\
       \ first name\n    - items: Array of items with name and quantity\n    - tracking_url: Package tracking\
@@ -54,7 +54,7 @@ stages:
       <from input>\",\n  \"language\": \"<from input preferred_language>\",\n  \"subject\": \"Short email\
       \ subject line in the appropriate language\",\n  \"message\": \"The full message body in the appropriate\
       \ language and tone\"\n}\n\nEXAMPLE INPUT:\n{\n  \"brand_persona\": {\n    \"company_name\": \"\
-      Acme T-Shirts\",\n    \"tone\": \"friendly\",\n    \"preferred_language\": \"en\"\n  },\n  \"order\"\
+      Larkfield Supply Co.\",\n    \"tone\": \"friendly\",\n    \"preferred_language\": \"en\"\n  },\n  \"order\"\
       : {\n    \"order_id\": \"order_xyz789\",\n    \"customer_name\": \"John\",\n    \"items\": [\n \
       \     { \"name\": \"Classic Tee\", \"quantity\": 1 },\n      { \"name\": \"Logo Hoodie\", \"quantity\"\
       : 2 }\n    ],\n    \"tracking_url\": \"https://track.example.com/abc123\",\n    \"estimated_delivery\"\
@@ -62,4 +62,4 @@ stages:
       : \"order_xyz789\",\n  \"status\": \"order_shipped\",\n  \"language\": \"en\",\n  \"subject\": \"\
       Your Classic Tee is on its way! \U0001F69A\",\n  \"message\": \"Hey John! Great news - your Classic\
       \ Tee is on its way! \U0001F69A\\n\\nTrack your package: https://track.example.com/abc123\\n\\nExpected\
-      \ delivery: January 28, 2026\\n\\n- The Acme T-Shirts Team\"\n}\n"
+      \ delivery: January 28, 2026\\n\\n- The Larkfield Supply Co. Team\"\n}\n"

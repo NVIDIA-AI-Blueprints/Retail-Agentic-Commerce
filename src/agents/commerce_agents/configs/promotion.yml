@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
 project: promotion-agent
+# The merchant waits PROMOTION_AGENT_TIMEOUT seconds for a decision.
+# Hosted endpoints can queue a request for many seconds, so after 5 seconds without
+# an answer a second request runs alongside the first and the faster one wins.
+hedge_after_seconds: 5
 models:
   default:
     temperature: 0.1

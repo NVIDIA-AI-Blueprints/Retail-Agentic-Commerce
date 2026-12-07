@@ -39,7 +39,7 @@ async def test_client_sends_nat_input_message() -> None:
         customer_name="Jordan",
         items=[{"name": "Classic Tee", "quantity": 1}],
         status=ShippingStatus.ORDER_CONFIRMED,
-        company_name="NVShop",
+        company_name="Larkfield Supply Co.",
         tone=MessageTone.FRIENDLY,
         language=SupportedLanguage.ENGLISH,
     )
@@ -92,7 +92,7 @@ def test_fallback_message_includes_all_items() -> None:
             {"name": "Logo Hoodie", "quantity": 2},
         ],
         status=ShippingStatus.ORDER_CONFIRMED,
-        company_name="NVShop",
+        company_name="Larkfield Supply Co.",
         tone=MessageTone.FRIENDLY,
         language=SupportedLanguage.ENGLISH,
     )

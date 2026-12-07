@@ -17,6 +17,7 @@
 
 import json
 import logging
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, cast
 
@@ -29,6 +30,7 @@ from src.merchant.domain.checkout.calculations import (
     address_input_to_dict,
     apply_discount_codes,
     buyer_input_to_dict,
+    calculate_line_item,
     calculate_line_item_with_promotion,
     calculate_totals,
     check_ready_for_payment,
@@ -36,6 +38,7 @@ from src.merchant.domain.checkout.calculations import (
     generate_fulfillment_options,
     generate_order_id,
     generate_session_id,
+    member_price,
     recalculate_line_item_from_existing,
     session_to_response,
 )
@@ -48,6 +51,17 @@ from src.merchant.domain.checkout.models import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class CheckoutPrincipal:
+    """Verified checkout identity and entitlement supplied by the merchant."""
+
+    owner_id: str
+    member_eligible: bool
+    platform_profile: dict[str, Any] | None = field(
+        default=None, compare=False, repr=False
+    )
 
 
 # =============================================================================
@@ -111,17 +125,17 @@ def _extract_discount_codes_from_request(
     return None
 
 
-def _get_existing_discount_codes(session: CheckoutSession) -> list[str]:
-    """Read previously submitted discount codes from session metadata."""
-    if not session.metadata_json:
-        return []
+def _checkout_metadata(session: CheckoutSession) -> dict[str, Any]:
+    """Read internal checkout metadata, including older sessions without metadata."""
     try:
-        metadata_obj = json.loads(session.metadata_json)
+        metadata = json.loads(session.metadata_json or "{}")
     except json.JSONDecodeError:
-        return []
-    if not isinstance(metadata_obj, dict):
-        return []
-    metadata = cast(dict[str, Any], metadata_obj)
+        return {}
+    return cast(dict[str, Any], metadata) if isinstance(metadata, dict) else {}
+
+
+def _get_existing_discount_codes(metadata: dict[str, Any]) -> list[str]:
+    """Read previously submitted discount codes from session metadata."""
     raw_discounts_obj = metadata.get("discounts", {})
     if not isinstance(raw_discounts_obj, dict):
         return []
@@ -133,8 +147,73 @@ def _get_existing_discount_codes(session: CheckoutSession) -> list[str]:
     return [str(code) for code in raw_codes]
 
 
+def load_checkout_session(
+    db: Session, session_id: str, principal: CheckoutPrincipal | None
+) -> CheckoutSession:
+    """Load a checkout only when its stored owner and entitlement match."""
+    session = db.get(CheckoutSession, session_id)
+    if session is None:
+        raise SessionNotFoundError(session_id)
+
+    metadata = _checkout_metadata(session)
+    stored_owner = metadata.get("checkout_owner")
+    if principal is None:
+        if stored_owner is not None:
+            raise SessionNotFoundError(session_id)
+    elif (
+        stored_owner != principal.owner_id
+        or metadata.get("checkout_member_eligible") is not principal.member_eligible
+    ):
+        raise SessionNotFoundError(session_id)
+    return session
+
+
+async def _price_line_item(
+    db: Session,
+    product: Product,
+    quantity: int,
+    principal: CheckoutPrincipal | None,
+    existing: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    if existing is not None:
+        # Updates keep the discount decided when the checkout started.
+        line_item = recalculate_line_item_from_existing(product, quantity, existing)
+        if principal is not None:
+            line_item["member_pricing"] = existing.get("member_pricing") is True
+        return line_item
+
+    # Every checkout asks the promotion agent, including principal-bound ones.
+    line_item = await calculate_line_item_with_promotion(db, product, quantity)
+    if principal is None:
+        return line_item
+
+    # A signed-in member keeps the member price when it beats the agent's offer.
+    # The shopper gets the better of the two, never both.
+    member_discount = 0
+    if principal.member_eligible:
+        member_discount = product.base_price - member_price(
+            product.base_price, product.min_margin
+        )
+    promotion_discount = line_item["promotion_discount"] // max(quantity, 1)
+    if member_discount > promotion_discount:
+        line_item = calculate_line_item(
+            product,
+            quantity,
+            discount_per_unit=member_discount,
+            promotion_info=line_item.get("promotion"),
+        )
+        line_item["member_pricing"] = True
+    else:
+        line_item["member_pricing"] = False
+    return line_item
+
+
 async def create_checkout_session(
-    db: Session, request: CreateCheckoutRequest, protocol: str = "acp"
+    db: Session,
+    request: CreateCheckoutRequest,
+    protocol: str = "acp",
+    *,
+    principal: CheckoutPrincipal | None = None,
 ) -> CheckoutSessionResponse:
     """Create a new checkout session.
 
@@ -170,8 +249,7 @@ async def create_checkout_session(
             raise ProductNotFoundError(item.id)
         products_by_id[item.id] = product
 
-        # Get line item with promotion discount (async call to agent)
-        line_item = await calculate_line_item_with_promotion(db, product, item.quantity)
+        line_item = await _price_line_item(db, product, item.quantity, principal)
         line_items.append(line_item)
 
     submitted_codes = _extract_discount_codes_from_request(
@@ -222,7 +300,10 @@ async def create_checkout_session(
         }
     ]
     messages.extend(discount_warning_messages)
-    metadata = {"discounts": discounts_payload}
+    metadata: dict[str, Any] = {"discounts": discounts_payload}
+    if principal is not None:
+        metadata["checkout_owner"] = principal.owner_id
+        metadata["checkout_member_eligible"] = principal.member_eligible
 
     # Create database record
     checkout_session = CheckoutSession(
@@ -265,6 +346,7 @@ async def create_checkout_session_from_data(
     discounts: dict[str, list[str]] | None = None,
     coupons: list[str] | None = None,
     protocol: str = "acp",
+    principal: CheckoutPrincipal | None = None,
 ) -> CheckoutSessionResponse:
     """Protocol-agnostic create entry point used by protocol adapters."""
     request = CreateCheckoutRequest.model_validate(
@@ -276,10 +358,14 @@ async def create_checkout_session_from_data(
             "coupons": coupons,
         }
     )
-    return await create_checkout_session(db, request, protocol=protocol)
+    return await create_checkout_session(
+        db, request, protocol=protocol, principal=principal
+    )
 
 
-def get_checkout_session(db: Session, session_id: str) -> CheckoutSessionResponse:
+def get_checkout_session(
+    db: Session, session_id: str, *, principal: CheckoutPrincipal | None = None
+) -> CheckoutSessionResponse:
     """Get a checkout session by ID.
 
     Args:
@@ -292,18 +378,15 @@ def get_checkout_session(db: Session, session_id: str) -> CheckoutSessionRespons
     Raises:
         SessionNotFoundError: If session is not found.
     """
-    session = db.exec(
-        select(CheckoutSession).where(CheckoutSession.id == session_id)
-    ).first()
-
-    if session is None:
-        raise SessionNotFoundError(session_id)
-
-    return session_to_response(session)
+    return session_to_response(load_checkout_session(db, session_id, principal))
 
 
 async def update_checkout_session(
-    db: Session, session_id: str, request: UpdateCheckoutRequest
+    db: Session,
+    session_id: str,
+    request: UpdateCheckoutRequest,
+    *,
+    principal: CheckoutPrincipal | None = None,
 ) -> CheckoutSessionResponse:
     """Update a checkout session.
 
@@ -324,13 +407,8 @@ async def update_checkout_session(
         ProductNotFoundError: If a product in items is not found.
         InvalidStateTransitionError: If session is completed or canceled.
     """
-    session = db.exec(
-        select(CheckoutSession).where(CheckoutSession.id == session_id)
-    ).first()
-
-    if session is None:
-        logger.warning(f"Session not found for update: {session_id}")
-        raise SessionNotFoundError(session_id)
+    session = load_checkout_session(db, session_id, principal)
+    metadata = _checkout_metadata(session)
 
     # Check if session can be updated
     if session.status in (CheckoutStatus.COMPLETED, CheckoutStatus.CANCELED):
@@ -371,18 +449,13 @@ async def update_checkout_session(
                 raise ProductNotFoundError(item.id)
             products_by_id[item.id] = product
 
-            # Check if this product has existing promotion data
-            existing_li = existing_by_product_id.get(item.id)
-            if existing_li is not None:
-                # Reuse existing promotion, just recalculate totals for new quantity
-                line_item = recalculate_line_item_from_existing(
-                    product, item.quantity, existing_li
-                )
-            else:
-                # New product added to cart - call promotion agent
-                line_item = await calculate_line_item_with_promotion(
-                    db, product, item.quantity
-                )
+            line_item = await _price_line_item(
+                db,
+                product,
+                item.quantity,
+                principal,
+                existing_by_product_id.get(item.id),
+            )
             new_line_items.append(line_item)
         session.line_items_json = json.dumps(new_line_items)
     else:
@@ -424,7 +497,7 @@ async def update_checkout_session(
         request.discounts, request.coupons
     )
     if submitted_codes is None:
-        submitted_codes = _get_existing_discount_codes(session)
+        submitted_codes = _get_existing_discount_codes(metadata)
 
     (
         current_line_items,
@@ -460,14 +533,6 @@ async def update_checkout_session(
             *discount_warning_messages,
         ]
     )
-    metadata: dict[str, Any] = {}
-    if session.metadata_json:
-        try:
-            metadata_obj = json.loads(session.metadata_json)
-        except json.JSONDecodeError:
-            metadata_obj = {}
-        if isinstance(metadata_obj, dict):
-            metadata = cast(dict[str, Any], metadata_obj)
     metadata["discounts"] = discounts_payload
     session.metadata_json = json.dumps(metadata)
 
@@ -496,6 +561,7 @@ async def update_checkout_session_from_data(
     fulfillment_option_id: str | None = None,
     discounts: dict[str, list[str]] | None = None,
     coupons: list[str] | None = None,
+    principal: CheckoutPrincipal | None = None,
 ) -> CheckoutSessionResponse:
     """Protocol-agnostic update entry point used by protocol adapters."""
     request = UpdateCheckoutRequest.model_validate(
@@ -508,7 +574,7 @@ async def update_checkout_session_from_data(
             "coupons": coupons,
         }
     )
-    return await update_checkout_session(db, session_id, request)
+    return await update_checkout_session(db, session_id, request, principal=principal)
 
 
 def complete_checkout_session(
@@ -516,6 +582,8 @@ def complete_checkout_session(
     session_id: str,
     payment_data: PaymentDataInput,  # noqa: ARG001  # Reserved for payment validation
     buyer: BuyerInput | None = None,
+    *,
+    principal: CheckoutPrincipal | None = None,
 ) -> CheckoutSessionResponse:
     """Complete a checkout session with payment.
 
@@ -534,13 +602,7 @@ def complete_checkout_session(
     """
     logger.info(f"Completing checkout session {session_id}")
 
-    session = db.exec(
-        select(CheckoutSession).where(CheckoutSession.id == session_id)
-    ).first()
-
-    if session is None:
-        logger.warning(f"Session not found for completion: {session_id}")
-        raise SessionNotFoundError(session_id)
+    session = load_checkout_session(db, session_id, principal)
 
     # Check if session can be completed
     if session.status == CheckoutStatus.COMPLETED:
@@ -606,6 +668,7 @@ def complete_checkout_session_from_data(
     *,
     payment_data: dict[str, Any],
     buyer: dict[str, Any] | None = None,
+    principal: CheckoutPrincipal | None = None,
 ) -> CheckoutSessionResponse:
     """Protocol-agnostic complete entry point used by protocol adapters."""
     typed_payment = PaymentDataInput.model_validate(payment_data)
@@ -615,10 +678,13 @@ def complete_checkout_session_from_data(
         session_id,
         typed_payment,
         buyer=typed_buyer,
+        principal=principal,
     )
 
 
-def cancel_checkout_session(db: Session, session_id: str) -> CheckoutSessionResponse:
+def cancel_checkout_session(
+    db: Session, session_id: str, *, principal: CheckoutPrincipal | None = None
+) -> CheckoutSessionResponse:
     """Cancel a checkout session.
 
     Args:
@@ -634,13 +700,7 @@ def cancel_checkout_session(db: Session, session_id: str) -> CheckoutSessionResp
     """
     logger.info(f"Canceling checkout session {session_id}")
 
-    session = db.exec(
-        select(CheckoutSession).where(CheckoutSession.id == session_id)
-    ).first()
-
-    if session is None:
-        logger.warning(f"Session not found for cancellation: {session_id}")
-        raise SessionNotFoundError(session_id)
+    session = load_checkout_session(db, session_id, principal)
 
     # Check if session can be canceled
     if session.status == CheckoutStatus.COMPLETED:

@@ -3,6 +3,7 @@
 import { useReducer, useCallback, useRef } from "react";
 import type {
   CheckoutProtocol,
+  CreateCheckoutRequest,
   CheckoutFlowState,
   CheckoutFlowContext,
   CheckoutFlowAction,
@@ -44,7 +45,8 @@ function truncateId(id: string): string {
 function buildProtocolSessionRef(
   sessionId: string,
   contextId?: string | null,
-  paymentHandlerId?: string | null
+  paymentHandlerId?: string | null,
+  ucpEndpoint?: string
 ): ProtocolSessionRef {
   const sessionRef: ProtocolSessionRef = { sessionId };
   if (contextId != null) {
@@ -53,11 +55,12 @@ function buildProtocolSessionRef(
   if (paymentHandlerId != null) {
     sessionRef.paymentHandlerId = paymentHandlerId;
   }
+  if (ucpEndpoint) sessionRef.ucpEndpoint = ucpEndpoint;
   return sessionRef;
 }
 
-function getUCPLogEndpoint(action: string): string {
-  return `/api/proxy/merchant/a2a -> /a2a (jsonrpc:message/send action:${action})`;
+function getUCPLogEndpoint(action: string, endpoint = "/api/proxy/merchant/a2a"): string {
+  return `${endpoint} -> /a2a (jsonrpc:message/send action:${action})`;
 }
 
 /**
@@ -131,7 +134,8 @@ export interface ACPLogger {
     type: ACPEventType,
     method: "POST" | "GET" | "PUT",
     endpoint: string,
-    requestSummary?: string
+    requestSummary?: string,
+    protocol?: CheckoutProtocol
   ) => string;
   completeEvent: (
     id: string,
@@ -468,7 +472,8 @@ function checkoutFlowReducer(
 export function useCheckoutFlow(
   logger?: ACPLogger,
   agentLogger?: AgentActivityLogger,
-  protocol: CheckoutProtocol = "acp"
+  protocol: CheckoutProtocol = "acp",
+  ucpEndpoint?: string
 ) {
   const [context, dispatch] = useReducer(checkoutFlowReducer, initialContext);
 
@@ -488,29 +493,33 @@ export function useCheckoutFlow(
       const eventId = loggerRef.current?.logEvent(
         "session_create",
         "POST",
-        protocol === "ucp" ? getUCPLogEndpoint("create_checkout") : "/checkout_sessions",
+        protocol === "ucp"
+          ? getUCPLogEndpoint("create_checkout", ucpEndpoint)
+          : "/checkout_sessions",
         protocol === "ucp"
           ? `message/send:create_checkout (${product.name})`
-          : `Create session for ${product.name}`
+          : `Create session for ${product.name}`,
+        protocol
       );
 
       try {
-        const session = await createCheckoutSessionByProtocol(protocol, {
+        const request: CreateCheckoutRequest = {
           items: [{ id: product.id, quantity: 1 }],
           buyer: DEFAULT_BUYER,
           fulfillment_address: DEFAULT_FULFILLMENT_ADDRESS,
-        });
+        };
+        const session = await createCheckoutSessionByProtocol(protocol, request, ucpEndpoint);
 
         if (eventId) {
           loggerRef.current?.completeEvent(
             eventId,
             "success",
             formatUCPStatusSummary(session, `Session ${session.id.slice(0, 8)}... created`, true),
-            201
+            protocol === "ucp" ? 200 : 201
           );
         }
 
-        // Log promotion agent activity from line items
+        // Every checkout, Poppy's included, carries the promotion agent's decision.
         logPromotionAgentActivity(session.line_items, product, agentLoggerRef.current);
 
         dispatch({ type: "SESSION_CREATED", session });
@@ -523,11 +532,12 @@ export function useCheckoutFlow(
             "session_update",
             "POST",
             protocol === "ucp"
-              ? getUCPLogEndpoint("update_checkout")
+              ? getUCPLogEndpoint("update_checkout", ucpEndpoint)
               : `/checkout_sessions/${truncateId(session.id)}`,
             protocol === "ucp"
               ? "message/send:update_checkout"
-              : `Select shipping: ${firstOption?.title ?? "default"}`
+              : `Select shipping: ${firstOption?.title ?? "default"}`,
+            protocol
           );
 
           try {
@@ -536,7 +546,8 @@ export function useCheckoutFlow(
               buildProtocolSessionRef(
                 session.id,
                 session.ucpContextId,
-                session.ucpPaymentHandlerId
+                session.ucpPaymentHandlerId,
+                ucpEndpoint
               ),
               firstOption ? { fulfillment_option_id: firstOption.id } : {}
             );
@@ -567,7 +578,7 @@ export function useCheckoutFlow(
         dispatch({ type: "SET_ERROR", error: createAPIError(error) });
       }
     },
-    [protocol]
+    [protocol, ucpEndpoint]
   );
 
   /**
@@ -587,9 +598,10 @@ export function useCheckoutFlow(
         "session_update",
         "POST",
         protocol === "ucp"
-          ? getUCPLogEndpoint("update_checkout")
+          ? getUCPLogEndpoint("update_checkout", ucpEndpoint)
           : `/checkout_sessions/${truncateId(context.sessionId)}`,
-        protocol === "ucp" ? "message/send:update_checkout" : `Update quantity: ${quantity}`
+        protocol === "ucp" ? "message/send:update_checkout" : `Update quantity: ${quantity}`,
+        protocol
       );
 
       try {
@@ -602,7 +614,8 @@ export function useCheckoutFlow(
           buildProtocolSessionRef(
             context.sessionId,
             context.ucpContextId,
-            context.session?.ucpPaymentHandlerId
+            context.session?.ucpPaymentHandlerId,
+            ucpEndpoint
           ),
           request
         );
@@ -627,7 +640,14 @@ export function useCheckoutFlow(
         dispatch({ type: "SET_ERROR", error: createAPIError(error) });
       }
     },
-    [context.sessionId, context.selectedProduct, context.session, context.ucpContextId, protocol]
+    [
+      context.sessionId,
+      context.selectedProduct,
+      context.session,
+      context.ucpContextId,
+      protocol,
+      ucpEndpoint,
+    ]
   );
 
   /**
@@ -651,9 +671,10 @@ export function useCheckoutFlow(
         "session_update",
         "POST",
         protocol === "ucp"
-          ? getUCPLogEndpoint("update_checkout")
+          ? getUCPLogEndpoint("update_checkout", ucpEndpoint)
           : `/checkout_sessions/${truncateId(context.sessionId)}`,
-        protocol === "ucp" ? "message/send:update_checkout" : `Select: ${shippingName}`
+        protocol === "ucp" ? "message/send:update_checkout" : `Select: ${shippingName}`,
+        protocol
       );
 
       try {
@@ -662,7 +683,8 @@ export function useCheckoutFlow(
           buildProtocolSessionRef(
             context.sessionId,
             context.ucpContextId,
-            context.session?.ucpPaymentHandlerId
+            context.session?.ucpPaymentHandlerId,
+            ucpEndpoint
           ),
           {
             fulfillment_option_id: shippingId,
@@ -689,7 +711,14 @@ export function useCheckoutFlow(
         dispatch({ type: "SET_ERROR", error: createAPIError(error) });
       }
     },
-    [context.sessionId, context.selectedProduct, context.session, context.ucpContextId, protocol]
+    [
+      context.sessionId,
+      context.selectedProduct,
+      context.session,
+      context.ucpContextId,
+      protocol,
+      ucpEndpoint,
+    ]
   );
 
   /**
@@ -708,13 +737,14 @@ export function useCheckoutFlow(
         "session_update",
         "POST",
         protocol === "ucp"
-          ? getUCPLogEndpoint("update_checkout")
+          ? getUCPLogEndpoint("update_checkout", ucpEndpoint)
           : `/checkout_sessions/${truncateId(context.sessionId)}`,
         protocol === "ucp"
           ? "message/send:update_checkout"
           : normalized
             ? `Apply coupon: ${normalized}`
-            : "Clear coupons"
+            : "Clear coupons",
+        protocol
       );
 
       try {
@@ -723,7 +753,8 @@ export function useCheckoutFlow(
           buildProtocolSessionRef(
             context.sessionId,
             context.ucpContextId,
-            context.session?.ucpPaymentHandlerId
+            context.session?.ucpPaymentHandlerId,
+            ucpEndpoint
           ),
           {
             discounts: {
@@ -752,7 +783,7 @@ export function useCheckoutFlow(
         dispatch({ type: "SET_ERROR", error: createAPIError(error) });
       }
     },
-    [context.sessionId, context.session, context.ucpContextId, protocol]
+    [context.sessionId, context.session, context.ucpContextId, protocol, ucpEndpoint]
   );
 
   /**
@@ -801,7 +832,8 @@ export function useCheckoutFlow(
           buildProtocolSessionRef(
             context.sessionId,
             context.ucpContextId,
-            context.session?.ucpPaymentHandlerId
+            context.session?.ucpPaymentHandlerId,
+            ucpEndpoint
           )
         );
         dispatch({ type: "SESSION_UPDATED", session: latestSession });
@@ -810,14 +842,16 @@ export function useCheckoutFlow(
         const completionSessionRef = buildProtocolSessionRef(
           latestSession.id,
           latestSession.ucpContextId ?? context.ucpContextId,
-          latestSession.ucpPaymentHandlerId ?? context.session?.ucpPaymentHandlerId
+          latestSession.ucpPaymentHandlerId ?? context.session?.ucpPaymentHandlerId,
+          ucpEndpoint
         );
 
         delegateEventId = loggerRef.current?.logEvent(
           "delegate_payment",
           "POST",
           "/agentic_commerce/delegate_payment",
-          `Delegate $${(totalAmount / 100).toFixed(2)}`
+          `Delegate $${(totalAmount / 100).toFixed(2)}`,
+          protocol
         );
 
         const delegateResponse = await delegatePayment({
@@ -836,7 +870,7 @@ export function useCheckoutFlow(
             max_amount: totalAmount,
             currency: latestSession.currency,
             checkout_session_id: latestSession.id,
-            merchant_id: "merchant_nvshop",
+            merchant_id: "merchant_larkfield",
             expires_at: expiresAt,
           },
           risk_signals: [
@@ -864,9 +898,10 @@ export function useCheckoutFlow(
           "session_complete",
           "POST",
           protocol === "ucp"
-            ? getUCPLogEndpoint("complete_checkout")
+            ? getUCPLogEndpoint("complete_checkout", ucpEndpoint)
             : `/checkout_sessions/${truncateId(context.sessionId)}/complete`,
-          protocol === "ucp" ? "message/send:complete_checkout" : "Process payment"
+          protocol === "ucp" ? "message/send:complete_checkout" : "Process payment",
+          protocol
         );
 
         const completedSession = await completeCheckoutByProtocol(protocol, completionSessionRef, {
@@ -898,9 +933,10 @@ export function useCheckoutFlow(
               "session_complete",
               "POST",
               protocol === "ucp"
-                ? getUCPLogEndpoint("complete_checkout")
+                ? getUCPLogEndpoint("complete_checkout", ucpEndpoint)
                 : `/checkout_sessions/${truncateId(context.sessionId!)}/complete`,
-              protocol === "ucp" ? "message/send:complete_checkout" : "3DS authentication"
+              protocol === "ucp" ? "message/send:complete_checkout" : "3DS authentication",
+              protocol
             );
             try {
               const finalSession = await completeCheckoutByProtocol(
@@ -983,6 +1019,7 @@ export function useCheckoutFlow(
       context.paymentInfo,
       context.billingAddress,
       protocol,
+      ucpEndpoint,
     ]
   );
 
@@ -990,7 +1027,6 @@ export function useCheckoutFlow(
    * Reset to initial state
    */
   const reset = useCallback(() => {
-    loggerRef.current?.clear();
     agentLoggerRef.current?.clear();
     dispatch({ type: "RESET" });
   }, []);

@@ -1,399 +1,263 @@
 "use client";
 
-import { useEffect, useRef, useCallback } from "react";
-import { useACPLog, type ACPEvent, type ACPEventType } from "@/hooks/useACPLog";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useACPLog, type ACPEvent } from "@/hooks/useACPLog";
 import { useCheckoutEvents } from "@/hooks/useCheckoutEvents";
+import { nextTabIndex, POPPY_RESET_EVENT } from "@/lib/utils";
 import type { CheckoutProtocol } from "@/types";
+import styles from "./BusinessPanel.module.css";
+import { formatTime, PAPTimeline, type MerchantStep } from "./PAPTimeline";
 
-/**
- * MCP Server base URL - uses nginx proxy in Docker, direct in development
- */
 const MCP_SERVER_URL = process.env.NEXT_PUBLIC_MCP_SERVER_URL || "http://localhost:2091";
+const INSPECTOR_TABS = ["acp", "ucp", "pap"] as const;
+type InspectorProtocol = (typeof INSPECTOR_TABS)[number];
 
-/**
- * Get display info for event types
- */
-function getEventTypeInfo(type: ACPEventType): {
-  label: string;
-  tagClass: string;
-  icon: string;
-} {
-  switch (type) {
-    case "session_create":
-      return { label: "CREATE", tagClass: "glass-tag green", icon: "+" };
-    case "session_update":
-      return { label: "UPDATE", tagClass: "glass-tag", icon: "↻" };
-    case "delegate_payment":
-      return { label: "DELEGATE", tagClass: "glass-tag yellow", icon: "🔐" };
-    case "session_complete":
-      return { label: "COMPLETE", tagClass: "glass-tag green", icon: "✓" };
-    case "webhook_post":
-      return { label: "WEBHOOK", tagClass: "glass-tag green", icon: "📤" };
-  }
+interface MerchantTrace {
+  steps: MerchantStep[];
 }
 
-/**
- * Format timestamp to readable time
- */
-function formatTime(date: Date): string {
-  return date.toLocaleTimeString("en-US", {
-    hour12: false,
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
-}
+function usePAPTrace(visible: boolean) {
+  const [steps, setSteps] = useState<MerchantStep[] | null>(null);
+  const [failed, setFailed] = useState(false);
 
-/**
- * Single ACP Event Item in the timeline (glass style)
- */
-function ACPEventItem({ event }: { event: ACPEvent }) {
-  const typeInfo = getEventTypeInfo(event.type);
-  const isPending = event.status === "pending";
-  const isError = event.status === "error";
-
-  return (
-    <div className="glass-event">
-      <div className="time">{formatTime(event.timestamp)}</div>
-      <div className="msg">
-        {isPending ? (
-          <span style={{ color: "var(--text-muted)" }}>Processing request...</span>
-        ) : (
-          <>
-            <div
-              style={{
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-              }}
-            >
-              <span style={{ color: "var(--text-muted)" }}>{event.method}</span>{" "}
-              <span style={{ color: "var(--text-secondary)" }}>{event.endpoint}</span>
-            </div>
-            {event.responseSummary && (
-              <span
-                style={{
-                  display: "block",
-                  marginTop: "4px",
-                  color: isError ? "#FF6B6B" : "var(--accent-green)",
-                }}
-              >
-                {isError ? "✗" : "✓"} {event.responseSummary}
-              </span>
-            )}
-            {event.duration != null && event.duration > 0 && (
-              <span
-                style={{
-                  display: "block",
-                  marginTop: "2px",
-                  color: "var(--text-faint)",
-                  fontSize: "11px",
-                }}
-              >
-                {event.duration}ms
-              </span>
-            )}
-          </>
-        )}
-      </div>
-      <div className={isError ? "glass-tag" : typeInfo.tagClass}>
-        {isPending ? "PENDING" : isError ? "ERROR" : typeInfo.label}
-      </div>
-    </div>
-  );
-}
-
-/**
- * Empty state with waiting message
- */
-function EmptyState({ protocol }: { protocol: CheckoutProtocol }) {
-  const protocolLabel = protocol === "ucp" ? "UCP" : "ACP";
-
-  return (
-    <div
-      className="glass-content"
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        justifyContent: "center",
-        flex: 1,
-        padding: "48px 24px",
-        textAlign: "center",
-      }}
-    >
-      {/* Icon */}
-      <div
-        style={{
-          width: "48px",
-          height: "48px",
-          borderRadius: "14px",
-          background: "var(--block-bg)",
-          border: "1px solid var(--glass-border)",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          marginBottom: "16px",
-        }}
-      >
-        <svg
-          width="24"
-          height="24"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          style={{ color: "var(--text-muted)" }}
-        >
-          <path d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
-        </svg>
-      </div>
-      <h3
-        style={{
-          margin: "0 0 8px",
-          fontSize: "14px",
-          fontWeight: "600",
-          color: "var(--text-secondary)",
-        }}
-      >
-        No active session
-      </h3>
-      <p
-        style={{
-          margin: 0,
-          fontSize: "12px",
-          color: "var(--text-muted)",
-          lineHeight: "1.45",
-          maxWidth: "240px",
-        }}
-      >
-        Select a product from the Client Agent panel to start a checkout session using{" "}
-        {protocolLabel}.
-      </p>
-    </div>
-  );
-}
-
-/**
- * Active session view with event timeline (glass style)
- */
-function ActiveSession({
-  events,
-  onClear,
-  protocol,
-}: {
-  events: ACPEvent[];
-  onClear: () => void;
-  protocol: CheckoutProtocol;
-}) {
-  const scrollRef = useRef<HTMLDivElement>(null);
-
-  // Auto-scroll to top when new events arrive (newest first)
   useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = 0;
+    let controller: AbortController | undefined;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+
+    async function refresh() {
+      const request = new AbortController();
+      controller = request;
+      try {
+        const response = await fetch("/api/poppy/trace", {
+          cache: "no-store",
+          signal: request.signal,
+        });
+        if (!response.ok) throw new Error("Merchant trace unavailable");
+        const trace = (await response.json()) as MerchantTrace;
+        if (!Array.isArray(trace.steps)) throw new Error("Invalid merchant trace");
+        if (!request.signal.aborted) {
+          setSteps(trace.steps);
+          setFailed(false);
+        }
+      } catch {
+        if (!request.signal.aborted) setFailed(true);
+      } finally {
+        if (!request.signal.aborted) retry = setTimeout(() => void refresh(), 1500);
+      }
     }
-  }, [events.length]);
 
-  const protocolLabel = protocol === "ucp" ? "UCP" : "ACP";
+    function stop() {
+      controller?.abort();
+      clearTimeout(retry);
+    }
 
-  return (
-    <div
-      className="glass-content"
-      style={{ display: "flex", flexDirection: "column", gap: "14px" }}
-    >
-      {/* Header with request count */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          marginBottom: "8px",
-        }}
-      >
-        <h3
-          style={{
-            margin: 0,
-            fontSize: "12px",
-            color: "rgba(255, 255, 255, 0.80)",
-            letterSpacing: "0.8px",
-            textTransform: "uppercase",
-          }}
-        >
-          {protocolLabel} Communication
-        </h3>
-        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-          <span style={{ fontSize: "12px", color: "var(--text-muted)" }}>
-            {events.length} request{events.length !== 1 ? "s" : ""}
-          </span>
-          <button
-            onClick={onClear}
-            style={{
-              padding: "4px 10px",
-              fontSize: "11px",
-              fontWeight: "500",
-              color: "var(--text-muted)",
-              background: "var(--block-bg)",
-              border: "1px solid var(--glass-border)",
-              borderRadius: "6px",
-              cursor: "pointer",
-              transition: "all 0.15s ease",
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.background = "var(--glass-border)";
-              e.currentTarget.style.color = "var(--text-secondary)";
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.background = "var(--block-bg)";
-              e.currentTarget.style.color = "var(--text-muted)";
-            }}
-            title="Clear all logs"
-          >
-            Clear
-          </button>
-        </div>
-      </div>
+    function reset() {
+      stop();
+      setSteps([]);
+      setFailed(false);
+      if (visible) void refresh();
+    }
 
-      {/* Timeline */}
-      <div
-        ref={scrollRef}
-        className="glass-timeline"
-        style={{ maxHeight: "calc(100vh - 200px)", overflowY: "auto" }}
-      >
-        {[...events].reverse().map((event) => (
-          <ACPEventItem key={event.id} event={event} />
-        ))}
-      </div>
-    </div>
-  );
+    window.addEventListener(POPPY_RESET_EVENT, reset);
+    if (visible) void refresh();
+    return () => {
+      window.removeEventListener(POPPY_RESET_EVENT, reset);
+      stop();
+    };
+  }, [visible]);
+
+  return { steps, failed };
 }
 
-function ProtocolToggle({
-  protocol,
-  onProtocolChange,
+function RequestRow({
+  method,
+  path,
+  timestamp,
+  result,
+  duration,
+  summary,
+  failed,
 }: {
-  protocol: CheckoutProtocol;
-  onProtocolChange: (protocol: CheckoutProtocol) => void;
+  method: string;
+  path: string;
+  timestamp: Date | string;
+  result: string;
+  duration: number | undefined;
+  summary?: string | undefined;
+  failed: boolean;
 }) {
   return (
-    <div
-      style={{
-        display: "inline-flex",
-        gap: "4px",
-        padding: "4px",
-        borderRadius: "10px",
-        border: "1px solid var(--glass-border-subtle, rgba(255, 255, 255, 0.08))",
-        background: "var(--block-bg, rgba(255, 255, 255, 0.045))",
-      }}
-      role="tablist"
-      aria-label="Protocol selector"
-    >
-      {(["acp", "ucp"] as const).map((tab) => {
-        const active = protocol === tab;
-        return (
-          <button
-            key={tab}
-            role="tab"
-            aria-selected={active}
-            type="button"
-            onClick={() => onProtocolChange(tab)}
-            style={{
-              minWidth: "52px",
-              padding: "6px 12px",
-              borderRadius: "8px",
-              border: "none",
-              cursor: "pointer",
-              fontSize: "12px",
-              fontWeight: 600,
-              letterSpacing: "0.4px",
-              color: active ? "var(--accent-green, #76b900)" : "var(--text-muted)",
-              background: active
-                ? "var(--accent-green-bg, rgba(118, 185, 0, 0.12))"
-                : "transparent",
-              transition: "all 0.2s ease",
-            }}
-          >
-            {tab.toUpperCase()}
-          </button>
-        );
-      })}
-    </div>
+    <li className={styles.request}>
+      <div className={styles.requestHeader}>
+        <span className={styles.method}>{method}</span>
+        <span className={failed ? styles.failed : styles.result}>{result}</span>
+      </div>
+      <p className={styles.path}>{path}</p>
+      {summary && <p className={styles.summary}>{summary}</p>}
+      <div className={styles.requestMeta}>
+        <span>{formatTime(timestamp)}</span>
+        {duration != null && <span>{Math.round(duration)} ms</span>}
+      </div>
+    </li>
   );
 }
 
-/**
- * Right panel showing merchant/retailer view with ACP communication log
- * Uses glassmorphic design system
- */
-interface BusinessPanelProps {
-  protocol: CheckoutProtocol;
-  onProtocolChange: (protocol: CheckoutProtocol) => void;
+function CheckoutRequest({ event }: { event: ACPEvent }) {
+  const state =
+    event.status === "pending" ? "Pending" : event.status === "error" ? "Failed" : "Done";
+  return (
+    <RequestRow
+      method={event.method}
+      path={event.endpoint}
+      timestamp={event.timestamp}
+      result={event.statusCode?.toString() ?? state}
+      summary={event.responseSummary}
+      duration={event.duration}
+      failed={event.status === "error"}
+    />
+  );
 }
 
-export function BusinessPanel({ protocol, onProtocolChange }: BusinessPanelProps) {
-  const { state, clear } = useACPLog();
-  const hasEvents = state.events.length > 0;
+interface BusinessPanelProps {
+  protocol: CheckoutProtocol | null;
+  defaultTab: InspectorProtocol;
+}
 
-  // Subscribe to SSE checkout events from MCP server
-  // This allows the widget to remain isolated (no postMessage)
+export function BusinessPanel({ protocol, defaultTab }: BusinessPanelProps) {
+  const { state, clear } = useACPLog();
+  // A tab picked by hand holds only until the mode changes the default tab.
+  const [selection, setSelection] = useState<{
+    tab: InspectorProtocol;
+    defaultTab: InspectorProtocol;
+  } | null>(null);
+  const tab = selection?.defaultTab === defaultTab ? selection.tab : defaultTab;
+  const trace = usePAPTrace(tab === "pap");
+  const checkoutEvents = state.events.filter((event) => event.protocol === tab);
+  const count = tab === "pap" ? (trace.steps?.length ?? 0) : checkoutEvents.length;
+  const empty = count === 0 && (tab !== "pap" || (trace.steps !== null && !trace.failed));
+
   useCheckoutEvents();
 
-  // Clear local ACP log state and server-side event store
-  // Note: Agent Activity is cleared by switching tabs or refreshing the page
-  const handleClear = useCallback(async () => {
-    // Clear local state first for immediate UI feedback
-    clear();
+  // Keep the newest PAP step in view by scrolling this panel only, not the page.
+  const content = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const panel = content.current;
+    if (panel && tab === "pap") panel.scrollTop = panel.scrollHeight;
+  }, [tab, trace.steps?.length]);
 
-    // Also clear server-side event store (fire and forget, ignore errors)
-    try {
-      await fetch(`${MCP_SERVER_URL}/events`, { method: "DELETE" });
-    } catch {
-      // Silently ignore - server may not be running
-    }
-  }, [clear]);
+  function selectTabByKey(event: KeyboardEvent<HTMLButtonElement>) {
+    const next = nextTabIndex(event.key, INSPECTOR_TABS.indexOf(tab), INSPECTOR_TABS.length);
+    const nextTab = next === null ? undefined : INSPECTOR_TABS[next];
+    if (!nextTab) return;
+    event.preventDefault();
+    setSelection({ tab: nextTab, defaultTab });
+    event.currentTarget.parentElement
+      ?.querySelector<HTMLButtonElement>(`#merchant-log-${nextTab}`)
+      ?.focus();
+  }
 
-  const handleProtocolChange = useCallback(
-    (nextProtocol: CheckoutProtocol) => {
-      if (nextProtocol === protocol) {
-        return;
-      }
-      clear();
-      onProtocolChange(nextProtocol);
-    },
-    [clear, onProtocolChange, protocol]
-  );
+  function clearCheckoutRequests() {
+    if (tab === "pap") return;
+    clear(tab);
+    if (tab === "acp") void fetch(`${MCP_SERVER_URL}/events`, { method: "DELETE" }).catch(() => {});
+  }
 
   return (
     <section
-      className="glass-panel flex-1 flex flex-col h-full overflow-hidden"
+      className="glass-panel flex h-full min-w-0 flex-1 flex-col overflow-hidden"
       aria-label="Merchant Panel"
     >
-      {/* Glass Panel Header */}
       <div className="glass-panel-header">
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: "12px",
-          }}
-        >
-          <div className={`glass-badge ${hasEvents ? "yellow" : "gray"}`}>
-            <span className={`glass-dot ${hasEvents ? "live" : ""}`}></span>
+        <div className={styles.heading}>
+          <div className={`glass-badge ${count ? "yellow" : "gray"}`}>
+            <span className={`glass-dot ${count ? "live" : ""}`} />
             Merchant Server
           </div>
-          <ProtocolToggle protocol={protocol} onProtocolChange={handleProtocolChange} />
+          {protocol && (
+            <span className={styles.checkoutControl}>Checkout uses {protocol.toUpperCase()}</span>
+          )}
+        </div>
+        <div className={styles.tabs} role="tablist" aria-label="Merchant protocol logs">
+          {INSPECTOR_TABS.map((entry) => (
+            <button
+              key={entry}
+              id={`merchant-log-${entry}`}
+              role="tab"
+              aria-selected={entry === tab}
+              aria-controls="merchant-log-content"
+              tabIndex={entry === tab ? 0 : -1}
+              type="button"
+              onClick={() => setSelection({ tab: entry, defaultTab })}
+              onKeyDown={selectTabByKey}
+            >
+              {entry.toUpperCase()}
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* Content - either empty state or active session */}
-      {state.events.length === 0 ? (
-        <EmptyState protocol={protocol} />
-      ) : (
-        <ActiveSession events={state.events} onClear={handleClear} protocol={protocol} />
-      )}
+      <div
+        ref={content}
+        className={empty ? `${styles.content} flex flex-col` : styles.content}
+        id="merchant-log-content"
+        role="tabpanel"
+        aria-labelledby={`merchant-log-${tab}`}
+      >
+        <div className={styles.listHeader}>
+          <h3>{tab === "pap" ? "Personal Agent Protocol" : `${tab.toUpperCase()} requests`}</h3>
+          <span>
+            {count} {tab === "pap" ? "step" : "request"}
+            {count !== 1 ? "s" : ""}
+          </span>
+          {tab !== "pap" && count > 0 && (
+            <button type="button" className={styles.clear} onClick={clearCheckoutRequests}>
+              Clear
+            </button>
+          )}
+        </div>
+        {tab === "pap" && trace.failed && (
+          <p role="status" className={styles.empty}>
+            Merchant activity temporarily unavailable.
+          </p>
+        )}
+        {empty && (
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center">
+            <div className="mb-2! flex size-12 shrink-0 items-center justify-center rounded-[14px] border! border-[var(--glass-border)]! bg-[var(--block-bg)]">
+              <svg
+                aria-hidden="true"
+                width="24"
+                height="24"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="text-[var(--text-muted)]"
+              >
+                <path d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+              </svg>
+            </div>
+            <h3 className="text-sm! font-[600]! text-[var(--text-secondary)]">No active session</h3>
+            <p className="max-w-[240px] text-xs leading-[1.45] text-[var(--text-muted)]">
+              {tab === "pap"
+                ? "Send a message in Poppy to see what the merchant does for each request."
+                : `Select a product from the Client Agent panel to start ${tab === "acp" ? "an ACP" : "a UCP"} checkout session.`}
+            </p>
+          </div>
+        )}
+        {tab === "pap" && trace.steps === null && !trace.failed && (
+          <p className={styles.empty}>Loading merchant activity…</p>
+        )}
+        {tab === "pap" && count > 0 && trace.steps && <PAPTimeline steps={trace.steps} />}
+        {tab !== "pap" && count > 0 && (
+          <ol className={styles.list}>
+            {checkoutEvents.reverse().map((event) => (
+              <CheckoutRequest key={event.id} event={event} />
+            ))}
+          </ol>
+        )}
+      </div>
     </section>
   );
 }

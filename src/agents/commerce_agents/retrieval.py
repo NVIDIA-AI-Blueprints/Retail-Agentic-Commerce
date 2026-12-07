@@ -40,7 +40,7 @@ class CatalogRetriever:
         tracer = trace.get_tracer(__name__)
         with tracer.start_as_current_span(
             "product_catalog.retrieve",
-            attributes={"openinference.span.kind": "RETRIEVER"},
+            attributes={"openinference.span.kind": "RETRIEVER", "input.value": query},
             record_exception=False,
             set_status_on_exception=False,
         ) as span:
@@ -78,6 +78,15 @@ class CatalogRetriever:
             except Exception:
                 span.set_status(StatusCode.ERROR)
                 raise
+
+    async def read_products(self, category: str | None) -> list[dict[str, Any]]:
+        """Read bounded catalog rows without requesting embeddings."""
+        return await self.milvus.query(
+            self.collection_name,
+            filter=f"category == {json.dumps(category)}" if category else "",
+            output_fields=["id", "name", "text"],
+            limit=64,
+        )
 
     def product_search_tool(self, topic: str) -> BaseTool:
         """Expose the existing search tool schema and JSON document envelope."""

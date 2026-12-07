@@ -26,6 +26,7 @@ from typing import Annotated, Any, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.merchant.domain.checkout.models import PromotionMetadata
 from src.merchant.protocols.ucp.sdk_models import (
     CheckoutResponse as SDKCheckoutResponse,
 )
@@ -246,6 +247,12 @@ class UCPLineItem(BaseModel):
     item: UCPItem = Field(..., description="Item details")
     quantity: Annotated[int, Field(gt=0, description="Quantity")]
     totals: list[UCPTotal] = Field(..., description="Line item totals")
+    # This demo's merchant extension (UCP line items allow extra fields). Like ACP
+    # line items, it exposes the promotion agent's decision, including its reasoning,
+    # so the demo UI can show why a price was or wasn't discounted.
+    promotion: PromotionMetadata | None = Field(
+        default=None, description="Promotion agent decision (demo extension)"
+    )
 
 
 def _empty_discount_codes() -> list[str]:

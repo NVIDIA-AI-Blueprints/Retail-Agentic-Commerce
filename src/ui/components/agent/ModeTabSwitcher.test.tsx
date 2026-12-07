@@ -4,9 +4,10 @@ import { ModeTabSwitcher, type CheckoutMode } from "./ModeTabSwitcher";
 
 describe("ModeTabSwitcher", () => {
   it("marks the active mode as selected", () => {
-    render(<ModeTabSwitcher activeMode="native" onModeChange={vi.fn()} />);
+    render(<ModeTabSwitcher activeMode="poppy" onModeChange={vi.fn()} />);
 
-    expect(screen.getByRole("tab", { name: "Native" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Poppy" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "ACP" })).toHaveAttribute("aria-selected", "false");
     expect(screen.getByRole("tab", { name: "Apps SDK" })).toHaveAttribute("aria-selected", "false");
   });
 
@@ -52,6 +53,16 @@ describe("ModeTabSwitcher", () => {
 
     expect(appsSdkTab).toHaveAttribute("aria-selected", "true");
     expect(onModeChange).toHaveBeenCalledWith("apps-sdk");
+  });
+
+  it("moves focus to the next tab with arrow keys", () => {
+    const onModeChange = vi.fn();
+    render(<ModeTabSwitcher activeMode="poppy" onModeChange={onModeChange} />);
+
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Poppy" }), { key: "ArrowRight" });
+
+    expect(screen.getByRole("tab", { name: "ACP" })).toHaveFocus();
+    expect(onModeChange).toHaveBeenCalledWith("native");
   });
 
   it("syncs selection when the parent mode changes", () => {

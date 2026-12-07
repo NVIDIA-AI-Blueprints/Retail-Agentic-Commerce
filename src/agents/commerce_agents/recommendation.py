@@ -31,6 +31,10 @@ _DESCRIPTION_MAX_CHARS = 64
 _NO_RECOMMENDATIONS = "No suitable cross-sell recommendations for current cart"
 
 
+class RecommendationOutputError(RuntimeError):
+    """The ranking stage returned nothing usable, so the request should be retried."""
+
+
 def _to_dict(value: object) -> JsonObject | None:
     """Parse a JSON object or pass through a dictionary."""
     if isinstance(value, str):
@@ -147,21 +151,28 @@ def _normalize_candidate(document: JsonObject) -> dict[str, str]:
 
 
 def _normalize_recommendations(
-    raw_value: object, max_recommendations: int
+    raw_value: list[object],
+    max_recommendations: int,
+    candidates: dict[str, dict[str, str]],
 ) -> list[JsonObject]:
-    staged: list[tuple[int, int, JsonObject]] = []
+    """Keep ranked items that are retrieved, non-cart candidates, in rank order.
 
-    if not isinstance(raw_value, list):
-        return []
-    for source_index, item in enumerate(cast(list[object], raw_value)):
+    The model's product_id must match a candidate; the name comes from the catalog
+    so a misspelled or invented name never reaches the shopper.
+    """
+    staged: list[tuple[int, int, JsonObject]] = []
+    seen: set[str] = set()
+
+    for source_index, item in enumerate(raw_value):
         item_dict = _to_dict(item)
         if item_dict is None:
             continue
 
         product_id = _as_str(item_dict.get("product_id"))
-        product_name = _as_str(item_dict.get("product_name"))
-        if not product_id or not product_name:
+        candidate = candidates.get(product_id)
+        if candidate is None or product_id in seen:
             continue
+        seen.add(product_id)
 
         source_rank = _as_int(item_dict.get("rank"))
         if source_rank <= 0:
@@ -173,7 +184,7 @@ def _normalize_recommendations(
                 source_index,
                 {
                     "product_id": product_id,
-                    "product_name": product_name,
+                    "product_name": candidate["product_name"],
                     "reasoning": _as_str(item_dict.get("reasoning"))
                     or "Relevant to the shopper's current intent.",
                 },
@@ -192,13 +203,28 @@ def _normalize_recommendations(
     ]
 
 
-def _guard_output(output: str, max_recommendations: int) -> str:
-    """Validate the response shape without reinterpreting recommendation choices."""
-    payload = _to_dict(output) or {}
-    raw_recommendations = payload.get("recommendations")
-    recommendations = _normalize_recommendations(
-        raw_recommendations, max_recommendations
-    )
+def _guard_output(
+    output: str,
+    max_recommendations: int,
+    candidates: list[dict[str, str]],
+) -> str:
+    """Validate the ranker's JSON and keep only recommendations Poppy can stand behind.
+
+    Unparseable output, or recommendations that all fall outside the retrieved
+    candidates, is a failed model call rather than "nothing to recommend".
+    """
+    payload = _to_dict(output)
+    raw_recommendations = payload.get("recommendations") if payload else None
+    if payload is None or not isinstance(raw_recommendations, list):
+        raise RecommendationOutputError("The ranking stage returned invalid JSON")
+    ranked = cast(list[object], raw_recommendations)
+    by_id = {candidate["product_id"]: candidate for candidate in candidates}
+    recommendations = _normalize_recommendations(ranked, max_recommendations, by_id)
+    raw_count = len(ranked)
+    if raw_count and not recommendations:
+        raise RecommendationOutputError(
+            "The ranking stage recommended only products outside the candidates"
+        )
     pipeline_trace = _to_dict(payload.get("pipeline_trace")) or {}
 
     candidates_received = _as_int(
@@ -223,12 +249,8 @@ def _guard_output(output: str, max_recommendations: int) -> str:
         result["message"] = _as_str(payload.get("message")) or _NO_RECOMMENDATIONS
 
     logger.info(
-        "Recommendation output contract: parsed=%s raw=%d valid=%d "
-        "candidates=%d filtered=%d",
-        bool(payload),
-        len(cast(list[object], raw_recommendations))
-        if isinstance(raw_recommendations, list)
-        else 0,
+        "Recommendation output contract: raw=%d valid=%d candidates=%d filtered=%d",
+        raw_count,
         len(recommendations),
         result["pipeline_trace"]["candidates_received"],
         result["pipeline_trace"]["after_alignment_filter"],
@@ -237,11 +259,12 @@ def _guard_output(output: str, max_recommendations: int) -> str:
 
 
 async def _labeled_analysis(name: str, stage: TextStage, payload: str) -> str:
+    """Run an optional analysis; its failure leaves a marked gap for the next stage."""
     try:
         output = await stage(payload)
     except Exception as exc:
-        # Keep the sibling branch usable and keep provider error details out of prompts.
-        logger.exception("Recommendation branch %s failed", name)
+        # Keep provider error details out of prompts.
+        logger.warning("Recommendation branch %s failed (%s)", name, type(exc).__name__)
         output = f"ERROR: {type(exc).__name__}"
     return f"{name}:\n{output}"
 
@@ -257,13 +280,26 @@ async def recommend(
     top_k: int = 10,
     max_recommendations: int = 3,
 ) -> str:
-    """Retrieve candidates, run the four chat stages, and return the guarded JSON."""
+    """Retrieve candidates, run the four chat stages, and return the guarded JSON.
+
+    Only the shopper-intent analysis may fail without failing the request. Scoring,
+    summarizing, and ranking failures raise, so callers see an error they can retry
+    instead of an empty recommendation list.
+    """
     user_query, search_query, cart_items, session_context = _parse_payload(
         input_message
     )
+    in_cart = {_as_str(item.get("product_id")) for item in cart_items}
     documents = await retrieve(search_query)
-    candidates = [_normalize_candidate(document) for document in documents[:top_k]]
+    # Cart items are never recommended, so they never reach the models as candidates.
+    candidates = [
+        candidate
+        for candidate in map(_normalize_candidate, documents)
+        if candidate["product_id"] and candidate["product_id"] not in in_cart
+    ][:top_k]
     logger.info("Retrieved %d recommendation candidates", len(candidates))
+    if not candidates:
+        return _guard_output('{"recommendations": []}', max_recommendations, [])
     retrieval_payload = json.dumps(
         {
             "user_query": user_query,
@@ -278,8 +314,8 @@ async def recommend(
         _labeled_analysis(
             "user_understanding_agent", understand_user, retrieval_payload
         ),
-        _labeled_analysis("nli_agent", score_alignment, retrieval_payload),
+        score_alignment(retrieval_payload),
     )
-    summary = await summarize_context(f"{understanding}\n\n{alignment}")
+    summary = await summarize_context(f"{understanding}\n\nnli_agent:\n{alignment}")
     ranked = await rank_items(summary)
-    return _guard_output(ranked, max_recommendations)
+    return _guard_output(ranked, max_recommendations, candidates)

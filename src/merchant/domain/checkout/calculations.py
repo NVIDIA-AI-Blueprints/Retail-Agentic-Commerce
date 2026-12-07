@@ -198,6 +198,18 @@ def _promotion_percent_from_action(action: str | None) -> float | None:
     return None
 
 
+# Members get this percentage off when it keeps the product above its margin.
+MEMBER_DISCOUNT_PERCENT = 10
+
+
+def member_price(base_price: int, min_margin: float) -> int:
+    """Return the member price when it satisfies the product's margin."""
+    discount = base_price * MEMBER_DISCOUNT_PERCENT // 100
+    if validate_discount_against_margin(base_price, discount, min_margin):
+        return base_price - discount
+    return base_price
+
+
 def _build_automatic_applied_discounts(
     line_items: list[dict[str, Any]],
 ) -> list[AppliedDiscount]:
@@ -212,11 +224,15 @@ def _build_automatic_applied_discounts(
 
         promotion_data = cast(dict[str, Any], line_item.get("promotion") or {})
         action = str(promotion_data.get("action", "AUTOMATIC_PROMOTION"))
-        percent_off = _promotion_percent_from_action(action)
+        member_pricing = line_item.get("member_pricing") is True
         coupon = Coupon(
             id=f"promo_{line_item['id']}",
-            name=action.replace("_", " ").title(),
-            percent_off=percent_off,
+            name="Member pricing"
+            if member_pricing
+            else action.replace("_", " ").title(),
+            percent_off=float(MEMBER_DISCOUNT_PERCENT)
+            if member_pricing
+            else _promotion_percent_from_action(action),
             currency=DEFAULT_CURRENCY,
         )
         applied.append(
@@ -306,6 +322,8 @@ def apply_discount_codes(
         coupon_amount_total = 0
         allocations: list[Allocation] = []
         for line_index, line_item in enumerate(line_items):
+            if line_item.get("member_pricing") is True:
+                continue
             product_id = str(line_item["item"]["id"])
             product = products_by_id.get(product_id)
             if product is None:

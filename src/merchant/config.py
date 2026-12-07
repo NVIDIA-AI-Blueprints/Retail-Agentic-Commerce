@@ -65,6 +65,21 @@ class Settings(BaseSettings):
     ucp_signing_key_x: str = ""  # Base64url-encoded public key x
     ucp_signing_key_y: str = ""  # Base64url-encoded public key y (EC only)
 
+    # Poppy demo public origins and private commerce agent service
+    poppy_merchant_origin: str = "http://localhost:8000"
+    poppy_ui_origin: str = "http://localhost:3000"
+    poppy_agent_url: str = "http://localhost:8006"
+    poppy_agent_timeout: float = 30.0
+    # The merchant's own agent service; its tool loop makes several model calls a turn.
+    merchant_agent_url: str = "http://localhost:8007"
+    merchant_agent_timeout: float = 60.0
+
+    # Backoffice systems (OMS, inventory, returns, pricing, payments, support).
+    # When empty, this process serves the mock routes at /backoffice and calls them
+    # in-process; set a URL to use your own systems instead. The key is required.
+    backoffice_url: str = ""
+    backoffice_api_key: str = "backoffice-demo-key"
+
     # Promotion Agent Configuration
     promotion_agent_url: str = "http://localhost:8002"
     promotion_agent_timeout: float = 10.0  # seconds (NFR-LAT target)

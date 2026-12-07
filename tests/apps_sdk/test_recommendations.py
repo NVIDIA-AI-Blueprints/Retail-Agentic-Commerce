@@ -180,6 +180,7 @@ class TestCallRecommendationAgent:
 
             cart_items = [
                 CartItemInput(product_id="prod_5", name="Jeans", price=4500),
+                CartItemInput(product_id="prod_001", name="Classic Tee", price=2500),
             ]
 
             result = await call_recommendation_agent(
@@ -190,6 +191,15 @@ class TestCallRecommendationAgent:
 
         assert "recommendations" in result
         assert len(result["recommendations"]) == 1
+        # Only real shopper context reaches the agent, once per product: no invented
+        # category, price, or browsing history.
+        sent = json.loads(mock_instance.post.call_args.kwargs["json"]["input_message"])
+        assert sent == {
+            "cart_items": [
+                {"product_id": "prod_001", "name": "Classic Tee", "price": 2500},
+                {"product_id": "prod_5", "name": "Jeans", "price": 4500},
+            ]
+        }
 
     @pytest.mark.asyncio
     async def test_reuses_only_completed_full_model_results(self) -> None:

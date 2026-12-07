@@ -427,6 +427,7 @@ def _convert_line_item(line_item: LineItem) -> UCPLineItem:
             UCPTotal(type=UCPTotalType.TAX, label="Tax", amount=line_item.tax),
             UCPTotal(type=UCPTotalType.TOTAL, label="Total", amount=line_item.total),
         ],
+        promotion=line_item.promotion,
     )
 
 

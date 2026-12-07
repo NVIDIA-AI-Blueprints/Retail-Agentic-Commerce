@@ -31,7 +31,7 @@ class ACPHeadersMiddleware(BaseHTTPMiddleware):
 
     Handles:
     - Request-Id: Generate if not provided, echo in response
-    - Idempotency-Key: Echo in response, handle idempotency logic for POST requests
+    - Idempotency-Key: Echo in response; replay POSTs to /checkout_sessions
     - Accept-Language: Store in request state for downstream use
     - API-Version: Store in request state for potential version gating
     """
@@ -63,7 +63,13 @@ class ACPHeadersMiddleware(BaseHTTPMiddleware):
         # Handle idempotency for POST requests
         idempotency_key = request.headers.get("Idempotency-Key")
 
-        if request.method == "POST" and idempotency_key:
+        # UCP and PAP validate retries after the protocol entry point verifies access.
+        checkout_path = request.url.path
+        is_acp_checkout = (
+            checkout_path == "/checkout_sessions"
+            or checkout_path.startswith("/checkout_sessions/")
+        )
+        if request.method == "POST" and idempotency_key and is_acp_checkout:
             # Read body for idempotency check
             body = await request.body()
 

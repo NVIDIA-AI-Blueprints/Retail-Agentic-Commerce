@@ -1,0 +1,23 @@
+{
+  "_comment": "Order templates. The mock OMS gives every new customer a copy of these orders, with dates relative to the first lookup.",
+  "orders": [
+    {
+      "order_id": "L1001",
+      "placed_days_ago": 9,
+      "delivered_days_ago": 6,
+      "lines": [
+        {"line_id": "L1", "product_id": "prod_1", "sku": "TS-001", "name": "Classic Tee", "size": "S", "paid_cents": 2500},
+        {"line_id": "L2", "product_id": "prod_2", "sku": "TS-002", "name": "V-Neck Tee", "size": "S", "paid_cents": 2800},
+        {"line_id": "L3", "product_id": "prod_3", "sku": "TS-003", "name": "Graphic Tee", "size": "M", "paid_cents": 2000, "final_sale": true}
+      ]
+    },
+    {
+      "order_id": "L0937",
+      "placed_days_ago": 70,
+      "delivered_days_ago": 65,
+      "lines": [
+        {"line_id": "L1", "product_id": "prod_9", "sku": "OW-001", "name": "Denim Jacket", "size": "M", "paid_cents": 8900}
+      ]
+    }
+  ]
+}

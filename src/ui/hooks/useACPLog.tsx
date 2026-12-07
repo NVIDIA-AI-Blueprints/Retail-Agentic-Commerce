@@ -1,5 +1,6 @@
 "use client";
 
+import type { CheckoutProtocol } from "@/types";
 import { createContext, useContext, useReducer, useCallback, useMemo, type ReactNode } from "react";
 
 /**
@@ -17,6 +18,7 @@ export type ACPEventStatus = "pending" | "success" | "error";
 export interface ACPEvent {
   id: string;
   type: ACPEventType;
+  protocol: CheckoutProtocol;
   timestamp: Date;
   status: ACPEventStatus;
   method: "POST" | "GET" | "PUT";
@@ -35,7 +37,7 @@ interface ACPLogState {
 type ACPLogAction =
   | { type: "ADD_EVENT"; event: ACPEvent }
   | { type: "UPDATE_EVENT"; id: string; updates: Partial<ACPEvent> }
-  | { type: "CLEAR" }
+  | { type: "CLEAR"; protocol: CheckoutProtocol | undefined }
   | { type: "SET_ACTIVE"; isActive: boolean };
 
 const initialState: ACPLogState = {
@@ -58,8 +60,11 @@ function acpLogReducer(state: ACPLogState, action: ACPLogAction): ACPLogState {
           event.id === action.id ? { ...event, ...action.updates } : event
         ),
       };
-    case "CLEAR":
-      return initialState;
+    case "CLEAR": {
+      if (!action.protocol) return initialState;
+      const events = state.events.filter((event) => event.protocol !== action.protocol);
+      return { events, isActive: events.length > 0 };
+    }
     case "SET_ACTIVE":
       return { ...state, isActive: action.isActive };
     default:
@@ -73,7 +78,8 @@ interface ACPLogContextType {
     type: ACPEventType,
     method: "POST" | "GET" | "PUT",
     endpoint: string,
-    requestSummary?: string
+    requestSummary?: string,
+    protocol?: CheckoutProtocol
   ) => string;
   completeEvent: (
     id: string,
@@ -81,7 +87,7 @@ interface ACPLogContextType {
     responseSummary?: string,
     statusCode?: number
   ) => void;
-  clear: () => void;
+  clear: (protocol?: CheckoutProtocol) => void;
 }
 
 const ACPLogContext = createContext<ACPLogContextType | null>(null);
@@ -94,12 +100,14 @@ export function ACPLogProvider({ children }: { children: ReactNode }) {
       type: ACPEventType,
       method: "POST" | "GET" | "PUT",
       endpoint: string,
-      requestSummary?: string
+      requestSummary?: string,
+      protocol: CheckoutProtocol = "acp"
     ) => {
       const id = `acp_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
       const event: ACPEvent = {
         id,
         type,
+        protocol,
         timestamp: new Date(),
         status: "pending",
         method,
@@ -135,8 +143,8 @@ export function ACPLogProvider({ children }: { children: ReactNode }) {
     []
   );
 
-  const clear = useCallback(() => {
-    dispatch({ type: "CLEAR" });
+  const clear = useCallback((protocol?: CheckoutProtocol) => {
+    dispatch({ type: "CLEAR", protocol });
   }, []);
 
   // Memoize context value to prevent unnecessary re-renders

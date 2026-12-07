@@ -147,7 +147,7 @@ describe("useCheckoutFlow", () => {
     order: {
       id: "order_xyz789",
       checkout_session_id: "cs_test123",
-      permalink_url: "https://merchant.com/orders/xyz789",
+      permalink_url: "https://shop.example/orders/xyz789",
     },
   };
 
@@ -156,7 +156,7 @@ describe("useCheckoutFlow", () => {
     created: new Date().toISOString(),
     metadata: {
       source: "agent_checkout",
-      merchant_id: "merchant_nvshop",
+      merchant_id: "merchant_larkfield",
     },
   };
 
@@ -498,7 +498,7 @@ describe("useCheckoutFlow", () => {
 
       expect(result.current.context.orderId).toBe("order_xyz789");
       expect(result.current.context.session?.order?.permalink_url).toBe(
-        "https://merchant.com/orders/xyz789"
+        "https://shop.example/orders/xyz789"
       );
     });
 
@@ -701,9 +701,48 @@ describe("useCheckoutFlow", () => {
         "ucp",
         expect.objectContaining({
           items: [{ id: "prod_1", quantity: 1 }],
-        })
+        }),
+        undefined
       );
       expect(result.current.context.ucpContextId).toBe("ctx_123");
+    });
+
+    it("keeps checkout creation and shipping on the Poppy UCP endpoint", async () => {
+      const endpoint = "/api/poppy/checkout";
+      vi.mocked(apiClient.createCheckoutSession).mockResolvedValueOnce({
+        ...mockSession,
+        protocol: "ucp",
+        ucpContextId: "ctx_123",
+      });
+      vi.mocked(apiClient.updateCheckoutSession).mockResolvedValueOnce({
+        ...mockReadySession,
+        protocol: "ucp",
+        ucpContextId: "ctx_123",
+      });
+      const agentLogger = { addAgentEvent: vi.fn(), clear: vi.fn() };
+      const { result } = renderHook(() => useCheckoutFlow(undefined, agentLogger, "ucp", endpoint));
+
+      await act(async () => {
+        await result.current.selectProduct(mockProduct);
+      });
+
+      expect(apiClient.createCheckoutSessionByProtocol).toHaveBeenCalledWith(
+        "ucp",
+        expect.objectContaining({ items: [{ id: "prod_1", quantity: 1 }] }),
+        endpoint
+      );
+      expect(apiClient.updateCheckoutSessionByProtocol).toHaveBeenCalledWith(
+        "ucp",
+        expect.objectContaining({ contextId: "ctx_123", ucpEndpoint: endpoint }),
+        expect.any(Object)
+      );
+      // Poppy's checkout shows the promotion agent's decision like any other checkout.
+      expect(agentLogger.addAgentEvent).toHaveBeenCalledWith(
+        "promotion",
+        expect.objectContaining({ productId: expect.any(String) }),
+        expect.anything(),
+        "success"
+      );
     });
 
     it("formats UCP log summaries with protocol metadata only on first message", async () => {

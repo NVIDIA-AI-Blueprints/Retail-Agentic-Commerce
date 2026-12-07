@@ -71,7 +71,7 @@ curl -s http://localhost/psp/health
 curl -s http://localhost/apps-sdk/health
 ```
 
-Verify NAT agents from the merchant container because Docker agents are internal-only:
+Verify the commerce agents from the merchant container because Docker agents are internal-only:
 
 ```bash
 docker compose -f docker-compose.infra.yml -f docker-compose.yml exec merchant \
@@ -82,6 +82,8 @@ for name, url in [
     ('post-purchase', 'http://post-purchase-agent:8003/health'),
     ('recommendation', 'http://recommendation-agent:8004/health'),
     ('search', 'http://search-agent:8005/health'),
+    ('poppy', 'http://poppy-agent:8006/health'),
+    ('merchant-agent', 'http://merchant-agent:8007/health'),
 ]:
     try:
         status = u.urlopen(url, timeout=5).status

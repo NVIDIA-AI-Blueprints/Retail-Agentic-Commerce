@@ -102,7 +102,7 @@ The ARAG service runs four specialized model calls. Its [profile](../../src/agen
 
 1. Embed the retrieval query and retrieve ten candidates from Milvus using L2 distance.
 2. Send the same normalized context to User Understanding and NLI concurrently with `asyncio.gather()`.
-3. Pass both labeled outputs to Context Summary. If a branch fails, its label carries an error marker so context synthesis can use the other result.
+3. Pass both labeled outputs to Context Summary. If User Understanding fails, its label carries an error marker so context synthesis can use the NLI result. An NLI failure fails the request.
 4. Pass synthesized context to Item Ranker. Normalize the result with the output guard and cap it at three recommendations.
 
 The service uses LangChain's `ChatNVIDIA` for all four model calls. The [agent integration guide](../../src/agents/README.md) covers execution, tracing, and evaluation.

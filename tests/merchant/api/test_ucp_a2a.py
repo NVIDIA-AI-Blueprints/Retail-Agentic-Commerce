@@ -23,14 +23,21 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.middleware import Middleware
 
 from src.merchant.config import get_settings
 from src.merchant.db.database import reset_engine
+from src.merchant.domain.checkout.service import CheckoutPrincipal
+from src.merchant.main import _a2a_app
+from src.merchant.middleware import ACPHeadersMiddleware
 from src.merchant.protocols.ucp.services.a2a_transport import (
     A2A_UCP_EXTENSION_URL,
     clear_context_sessions,
 )
-from src.merchant.protocols.ucp.services.agent_executor import clear_idempotency_cache
+from src.merchant.protocols.ucp.services.agent_executor import (
+    checkout_principal,
+    clear_idempotency_cache,
+)
 from src.merchant.protocols.ucp.services.negotiation import clear_profile_cache
 from src.merchant.services.idempotency import reset_idempotency_store
 
@@ -263,6 +270,14 @@ class TestCheckoutActions:
         assert checkout["id"]
         assert checkout["ucp"]["payment_handlers"] is not None
         assert "com.example.processor_tokenizer" in checkout["ucp"]["payment_handlers"]
+        # The promotion agent's decision travels with the line item, so a UCP client
+        # can show the agent's reasoning, not just the resulting totals.
+        promotion = checkout["line_items"][0]["promotion"]
+        assert promotion["action"] == "NO_PROMO"
+        assert promotion["reason_codes"] == ["NO_URGENCY"]
+        assert promotion["reasoning"] == (
+            "Mocked: No promotion applied in test environment."
+        )
 
     @pytest.mark.usefixtures("mock_platform_profile")
     def test_update_checkout_applies_save10_via_ucp_discounts(
@@ -720,6 +735,166 @@ class TestIdempotency:
         resp2 = auth_client.post("/a2a", json=request, headers=a2a_headers)
 
         assert resp1.json() == resp2.json()
+
+
+class TestPoppyCheckout:
+    @pytest.fixture
+    def checkout_client(self, auth_client: TestClient) -> TestClient:  # noqa: ARG002
+        # Use the same SDK app but supply an already-validated principal directly.
+        return TestClient(
+            _a2a_app.build(
+                rpc_url="/a2a", middleware=[Middleware(ACPHeadersMiddleware)]
+            )
+        )
+
+    @staticmethod
+    def post_as(
+        client: TestClient,
+        principal: CheckoutPrincipal,
+        request: dict[str, Any],
+        headers: dict[str, str],
+    ) -> dict[str, Any]:
+        token = checkout_principal.set(principal)
+        try:
+            return client.post("/a2a", json=request, headers=headers).json()
+        finally:
+            checkout_principal.reset(token)
+
+    @staticmethod
+    def checkout(result: dict[str, Any]) -> dict[str, Any]:
+        assert "error" not in result, result
+        return result["result"]["parts"][0]["data"]["a2a.ucp.checkout"]
+
+    def test_member_price_applies_to_quantity_and_survives_checkout_completion(
+        self,
+        checkout_client: TestClient,
+        platform_profile: dict[str, Any],
+        a2a_headers: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(
+            "src.merchant.protocols.ucp.services.a2a_transport.trigger_post_purchase_flow_ucp",
+            AsyncMock(),
+        )
+        member = CheckoutPrincipal("member", True, platform_profile)
+        guest = CheckoutPrincipal("guest", False, platform_profile)
+        create = _make_request(
+            "create_checkout",
+            {
+                "line_items": [{"item": {"id": "prod_1"}, "quantity": 1}],
+                "buyer": {
+                    "first_name": "Test",
+                    "last_name": "Shopper",
+                    "email": "shopper@example.com",
+                },
+                "fulfillment_address": {
+                    "name": "Test Shopper",
+                    "line_one": "123 Main St",
+                    "city": "San Francisco",
+                    "state": "CA",
+                    "country": "US",
+                    "postal_code": "94102",
+                },
+            },
+        )
+        signed_in = self.post_as(checkout_client, member, create, a2a_headers)
+        signed_out = self.post_as(checkout_client, guest, create, a2a_headers)
+        member_totals = {
+            total["type"]: total["amount"]
+            for total in self.checkout(signed_in)["totals"]
+        }
+        guest_totals = {
+            total["type"]: total["amount"]
+            for total in self.checkout(signed_out)["totals"]
+        }
+        assert member_totals["subtotal"] == 2250
+        assert guest_totals["subtotal"] == 2500
+        context_id = signed_in["result"]["contextId"]
+        update = _make_request(
+            "update_checkout",
+            {
+                "line_items": [{"item": {"id": "prod_1"}, "quantity": 2}],
+                "discounts": {"codes": ["SAVE10"]},
+            },
+            context_id=context_id,
+        )
+        updated = self.checkout(
+            self.post_as(checkout_client, member, update, a2a_headers)
+        )
+        totals = {total["type"]: total["amount"] for total in updated["totals"]}
+        assert totals["subtotal"] == 4500
+        assert updated["discounts"]["applied"][0]["title"] == "Member pricing"
+        assert not any(
+            discount.get("code") == "SAVE10"
+            for discount in updated["discounts"]["applied"]
+        )
+
+        complete = _make_request(
+            "complete_checkout",
+            context_id=context_id,
+            extra_parts=[
+                {
+                    "kind": "data",
+                    "data": {
+                        "a2a.ucp.checkout.payment": {
+                            "instruments": [
+                                {
+                                    "handler_id": "processor_tokenizer",
+                                    "credential": {"token": "vt_test"},
+                                }
+                            ]
+                        }
+                    },
+                }
+            ],
+        )
+        headers = {**a2a_headers, "Idempotency-Key": "checkout-completion-key"}
+        finished = self.checkout(
+            self.post_as(checkout_client, member, complete, headers)
+        )
+        complete["params"]["message"]["messageId"] = str(uuid.uuid4())
+        retry = self.checkout(self.post_as(checkout_client, member, complete, headers))
+        assert finished["totals"] == updated["totals"]
+        assert finished["status"] == "completed"
+        assert retry["order"]["id"] == finished["order"]["id"]
+
+    @pytest.mark.usefixtures("mock_platform_profile")
+    def test_context_and_replays_require_the_same_verified_principal(
+        self,
+        auth_client: TestClient,
+        checkout_client: TestClient,
+        platform_profile: dict[str, Any],
+        a2a_headers: dict[str, str],
+    ) -> None:
+        owner = CheckoutPrincipal("member", True, platform_profile)
+        other = CheckoutPrincipal("different-member", True, platform_profile)
+        revoked = CheckoutPrincipal("member", False, platform_profile)
+        create = _make_request(
+            "create_checkout",
+            {"line_items": [{"item": {"id": "prod_1"}, "quantity": 1}]},
+        )
+        result = self.post_as(checkout_client, owner, create, a2a_headers)
+        checkout_id = self.checkout(result)["id"]
+        request = _make_request(
+            "get_checkout", context_id=result["result"]["contextId"]
+        )
+        headers = {**a2a_headers, "Idempotency-Key": "scoped-key"}
+        assert (
+            self.checkout(self.post_as(checkout_client, owner, request, headers))["id"]
+            == checkout_id
+        )
+        for viewer in (other, revoked):
+            assert (
+                self.post_as(checkout_client, viewer, request, headers)["error"]["code"]
+                == -32602
+            )
+        assert (
+            auth_client.post("/a2a", json=request, headers=headers).json()["error"][
+                "code"
+            ]
+            == -32602
+        )
+        assert auth_client.get(f"/checkout_sessions/{checkout_id}").status_code == 404
 
 
 # ===========================================================================

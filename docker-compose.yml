@@ -51,8 +51,14 @@ services:
       - DATABASE_URL=sqlite:////data/agentic_commerce.db
       # Authentication key for clients calling merchant API
       - MERCHANT_API_KEY=${MERCHANT_API_KEY:-merchant-api-key-12345}
-      # Agent URLs for promotion and post-purchase flows
+      # Agent service URLs (internal Docker network)
+      - POPPY_AGENT_URL=http://poppy-agent:8006
+      - MERCHANT_AGENT_URL=http://merchant-agent:8007
+      - POPPY_MERCHANT_ORIGIN=${POPPY_PUBLIC_ORIGIN_DOCKER:-http://localhost}
+      - POPPY_UI_ORIGIN=${POPPY_PUBLIC_ORIGIN_DOCKER:-http://localhost}
+      - BACKOFFICE_API_KEY=${BACKOFFICE_API_KEY:-backoffice-demo-key}
       - PROMOTION_AGENT_URL=http://promotion-agent:8002
+      - PROMOTION_AGENT_TIMEOUT=${PROMOTION_AGENT_TIMEOUT:-20.0}
       - POST_PURCHASE_AGENT_URL=http://post-purchase-agent:8003
       - RECOMMENDATION_AGENT_URL=http://recommendation-agent:8004
       # Webhook delivery to client agent (Docker-internal URL by default).
@@ -115,8 +121,11 @@ services:
     environment:
       # Server-side URLs (internal Docker network) - used by proxy routes
       - MERCHANT_API_URL=http://merchant:8000
+      - POPPY_MERCHANT_ORIGIN=${POPPY_PUBLIC_ORIGIN_DOCKER:-http://localhost}
+      - POPPY_UI_ORIGIN=${POPPY_PUBLIC_ORIGIN_DOCKER:-http://localhost}
       - PSP_API_URL=http://psp:8001
       - POST_PURCHASE_AGENT_URL=http://post-purchase-agent:8003
+      - POPPY_AGENT_URL=http://poppy-agent:8006
       - PHOENIX_API_URL=${PHOENIX_API_URL:-http://phoenix:6006}
       - NEXT_PUBLIC_UCP_PLATFORM_PROFILE_URL=${NEXT_PUBLIC_UCP_PLATFORM_PROFILE_URL:-http://merchant:8000/.well-known/ucp}
       # Server-side API keys (NOT exposed to browser) - used by proxy routes
@@ -237,6 +246,65 @@ services:
       - NIM_EMBED_MODEL_NAME=${NIM_EMBED_MODEL_NAME:-nvidia/nemotron-3.5-embed-1b}
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8005/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 5
+    depends_on:
+      promotion-agent:
+        condition: service_started
+    networks:
+      - acp-network
+      - acp-infra-network
+    restart: unless-stopped
+
+  # Poppy Agent (Port 8006) - The shopper's personal agent and the Apps SDK assistant
+  poppy-agent:
+    image: commerce-agents:latest
+    container_name: commerce-poppy-agent
+    command: python -m commerce_agents poppy --host 0.0.0.0 --port 8006
+    expose:
+      - "8006"
+    environment:
+      - NVIDIA_API_KEY=${NVIDIA_API_KEY}
+      - PHOENIX_ENDPOINT=http://phoenix:6006/v1/traces
+      # NIM Configuration (LLM only; Poppy has no catalog access)
+      - NIM_LLM_BASE_URL=${NIM_LLM_BASE_URL:-https://integrate.api.nvidia.com/v1}
+      - NIM_LLM_MODEL_NAME=${NIM_LLM_MODEL_NAME:-nvidia/nemotron-3.5-lightning-30b-a3b}
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8006/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 5
+    depends_on:
+      promotion-agent:
+        condition: service_started
+    networks:
+      - acp-network
+      - acp-infra-network
+    restart: unless-stopped
+
+  # Merchant Agent (Port 8007) - The retailer's ReAct agent that answers Poppy
+  merchant-agent:
+    image: commerce-agents:latest
+    container_name: commerce-merchant-agent
+    command: python -m commerce_agents merchant --host 0.0.0.0 --port 8007
+    expose:
+      - "8007"
+    environment:
+      - NVIDIA_API_KEY=${NVIDIA_API_KEY}
+      - MILVUS_URI=http://milvus-standalone:19530
+      - PHOENIX_ENDPOINT=http://phoenix:6006/v1/traces
+      - NIM_LLM_BASE_URL=${NIM_LLM_BASE_URL:-https://integrate.api.nvidia.com/v1}
+      - NIM_LLM_MODEL_NAME=${NIM_LLM_MODEL_NAME:-nvidia/nemotron-3.5-lightning-30b-a3b}
+      - NIM_EMBED_BASE_URL=${NIM_EMBED_BASE_URL:-https://integrate.api.nvidia.com/v1}
+      - NIM_EMBED_MODEL_NAME=${NIM_EMBED_MODEL_NAME:-nvidia/nemotron-3.5-embed-1b}
+      # Its tools call the backoffice systems (mock routes on the merchant).
+      - BACKOFFICE_URL=${BACKOFFICE_URL_DOCKER:-http://merchant:8000/backoffice}
+      - BACKOFFICE_API_KEY=${BACKOFFICE_API_KEY:-backoffice-demo-key}
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8007/health"]
       interval: 30s
       timeout: 10s
       start_period: 60s

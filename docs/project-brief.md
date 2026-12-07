@@ -19,19 +19,20 @@
 The demo features a **multi-panel Protocol Inspector** that provides real-time visibility into the agentic commerce flow:
 
 * **Left Panel (Client Agent Simulation)**: Shows the simulated customer experience with search input, product cards, and checkout flow
-* **Middle Panel (Merchant Server View)**: Displays merchant-side activity including JSON payloads, session state, and **ACP/UCP protocol tabs** to toggle between protocols
+* **Middle Panel (Merchant Server View)**: Displays merchant-side activity including JSON payloads, session state, and **PAP/ACP/UCP tabs**: the ACP and UCP tabs filter logged requests, and the PAP tab shows the merchant's timeline for Poppy
 * **Right Panel (Agent Activity)**: Shows real-time agent reasoning traces from NeMo Agent Toolkit when agents are triggered (promotion decisions, recommendations, etc.)
 
 This "glass box" approach makes the invisible mechanics of agentic commerce visible and educational.
 
 ### Apps SDK Mode
 
-The Client Agent panel includes a **tab switcher** to toggle between two checkout experiences:
+The Client Agent panel includes a **tab switcher** for three client modes. The checkout protocol follows the mode:
 
 | Mode | Description |
 |------|-------------|
-| **Native** | Client agent controls UI, single product checkout, ACP/UCP protocol toggle |
-| **Apps SDK** | Merchant controls UI via iframe, multi-item cart, ARAG recommendations |
+| **Poppy** | Shopper's personal agent talks to the merchant's agent over PAP, checks out over UCP |
+| **ACP** | Client agent controls UI, single product checkout over ACP |
+| **Apps SDK** | Merchant controls UI via iframe, multi-item cart, ARAG recommendations, checkout over ACP |
 
 The Apps SDK mode demonstrates how merchants can maintain complete UI control while leveraging the same ACP payment infrastructure. Key features:
 
@@ -76,7 +77,7 @@ The Post-Purchase Agent uses a configurable Brand Persona:
 
 | Field | Description | Example |
 | --- | --- | --- |
-| `company_name` | Brand name for messaging | "Acme T-Shirts" |
+| `company_name` | Brand name for messaging | "Larkfield Supply Co." |
 | `tone` | Communication style | "friendly", "professional", "casual" |
 | `preferred_language` | ISO 639-1 code | "en", "es", "fr" |
 

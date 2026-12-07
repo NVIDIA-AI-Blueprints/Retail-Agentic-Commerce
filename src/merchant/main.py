@@ -23,24 +23,32 @@ from contextlib import asynccontextmanager
 from a2a.server.apps import A2AStarletteApplication
 from a2a.server.request_handlers import DefaultRequestHandler
 from a2a.server.tasks import InMemoryTaskStore
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import HTTPAuthorizationCredentials
 from starlette.responses import Response
 
-from src.merchant.api.dependencies import verify_api_key
+from src.merchant.api.dependencies import bearer_scheme, verify_api_key
 from src.merchant.api.routes.health import router as health_router
 from src.merchant.api.routes.metrics import router as metrics_router
 from src.merchant.api.routes.products import router as products_router
+from src.merchant.backoffice import router as backoffice_router
 from src.merchant.config import get_settings
 from src.merchant.db import init_and_seed_db
+from src.merchant.domain.checkout.service import CheckoutPrincipal
 from src.merchant.middleware import ACPHeadersMiddleware, RequestLoggingMiddleware
 from src.merchant.protocols.acp.api.routes.checkout import router as checkout_router
+from src.merchant.protocols.poppy.auth import MEMBER_ACCOUNT, MEMBER_SCOPE, credentials
+from src.merchant.protocols.poppy.demo import router as poppy_demo_router
+from src.merchant.protocols.poppy.routes import platform_profile, verify_session
+from src.merchant.protocols.poppy.routes import router as poppy_router
 from src.merchant.protocols.ucp.api.routes.discovery import (
     router as ucp_discovery_router,
 )
 from src.merchant.protocols.ucp.services.agent_executor import (
     UCPCheckoutAgentExecutor,
     build_sdk_agent_card,
+    checkout_principal,
 )
 
 settings = get_settings()
@@ -106,6 +114,11 @@ app.include_router(checkout_router)
 app.include_router(metrics_router)
 app.include_router(products_router)
 app.include_router(ucp_discovery_router)
+app.include_router(poppy_router)
+app.include_router(poppy_demo_router)
+# The mock backoffice serves the demo; a configured BACKOFFICE_URL replaces it.
+if not settings.backoffice_url:
+    app.include_router(backoffice_router)
 
 # ---------------------------------------------------------------------------
 # UCP A2A: SDK transport stack
@@ -123,11 +136,36 @@ _a2a_app = A2AStarletteApplication(agent_card=_agent_card, http_handler=_handler
     "/a2a",
     summary="A2A JSON-RPC 2.0 Endpoint",
     description="Handles UCP checkout operations via A2A message/send.",
-    dependencies=[Depends(verify_api_key)],
 )
-async def a2a_rpc(request: Request) -> Response:
-    """Delegate JSON-RPC handling to the SDK transport stack."""
-    return await _a2a_app._handle_requests(request)  # type: ignore[reportPrivateUsage]
+async def a2a_rpc(
+    request: Request,
+    bearer: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+) -> Response:
+    """Authenticate the caller, bind its checkout principal, and delegate the
+    JSON-RPC request to the SDK transport stack."""
+    principal = None
+    if "Poppy-Session" in request.headers or "Poppy-Version" in request.headers:
+        identity = await verify_session(request)
+        if (
+            request.headers.get("UCP-Agent")
+            != f'profile="{credentials().platform_url}"'
+        ):
+            raise HTTPException(
+                400, "UCP platform profile does not match the Poppy client"
+            )
+        principal = CheckoutPrincipal(
+            owner_id=identity.owner,
+            member_eligible=identity.account == MEMBER_ACCOUNT
+            and MEMBER_SCOPE in identity.scopes,
+            platform_profile=platform_profile(),
+        )
+    else:
+        verify_api_key(get_settings(), bearer, request.headers.get("X-API-Key"))
+    reset = checkout_principal.set(principal)
+    try:
+        return await _a2a_app._handle_requests(request)  # type: ignore[reportPrivateUsage]
+    finally:
+        checkout_principal.reset(reset)
 
 
 @app.get(

@@ -53,7 +53,7 @@ async def trigger_post_purchase_flow(
 
     request: ShippingMessageRequest = {
         "brand_persona": {
-            "company_name": "NVShop",
+            "company_name": "Larkfield Supply Co.",
             "tone": "friendly",
             "preferred_language": lang.value,
         },
@@ -61,7 +61,7 @@ async def trigger_post_purchase_flow(
             "order_id": order_id,
             "customer_name": customer_name,
             "items": items,
-            "tracking_url": f"https://track.nvshop.demo/orders/{order_id}",
+            "tracking_url": f"https://track.larkfield.example/orders/{order_id}",
             "estimated_delivery": None,
         },
         "status": ShippingStatus.ORDER_CONFIRMED.value,
@@ -87,7 +87,7 @@ async def trigger_post_purchase_flow(
             language=response["language"],
             subject=response["subject"],
             message=response["message"],
-            tracking_url=f"https://track.nvshop.demo/orders/{order_id}",
+            tracking_url=f"https://track.larkfield.example/orders/{order_id}",
         )
         if success:
             logger.info("Webhook delivered successfully for order %s", order_id)

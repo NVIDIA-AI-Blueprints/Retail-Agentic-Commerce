@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { nextTabIndex } from "@/lib/utils";
 
 /**
  * Available checkout modes
  */
-export type CheckoutMode = "native" | "apps-sdk";
+export type CheckoutMode = "poppy" | "native" | "apps-sdk";
 
 /**
  * Props for the ModeTabSwitcher component
@@ -26,9 +27,14 @@ interface TabConfig {
 
 const TABS: TabConfig[] = [
   {
+    mode: "poppy",
+    label: "Poppy",
+    description: "Personal Agent Protocol shopping and UCP checkout",
+  },
+  {
     mode: "native",
-    label: "Native",
-    description: "Standard ACP checkout flow",
+    label: "ACP",
+    description: "ACP checkout demo",
   },
   {
     mode: "apps-sdk",
@@ -40,11 +46,10 @@ const TABS: TabConfig[] = [
 /**
  * ModeTabSwitcher Component
  *
- * A tab interface at the top of the Client Agent panel to switch between
- * Native checkout and Apps SDK (merchant iframe) modes.
+ * A tab interface at the top of the Client Agent panel to switch between the
+ * Poppy, native ACP checkout, and Apps SDK (merchant iframe) modes.
  *
  * Features:
- * - Two tabs: "Native" and "Apps SDK"
  * - Glassmorphic styling matching the existing design system
  * - Active tab uses NVIDIA green accent
  * - Smooth transition animations
@@ -70,7 +75,15 @@ export function ModeTabSwitcher({ activeMode, onModeChange }: ModeTabSwitcherPro
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
         selectMode(mode);
+        return;
       }
+      const index = TABS.findIndex((tab) => tab.mode === mode);
+      const nextIndex = nextTabIndex(e.key, index, TABS.length);
+      const nextMode = nextIndex === null ? undefined : TABS[nextIndex]?.mode;
+      if (!nextMode) return;
+      e.preventDefault();
+      e.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`#tab-${nextMode}`)?.focus();
+      selectMode(nextMode);
     },
     [selectMode]
   );
@@ -83,6 +96,7 @@ export function ModeTabSwitcher({ activeMode, onModeChange }: ModeTabSwitcherPro
           return (
             <button
               key={tab.mode}
+              id={`tab-${tab.mode}`}
               role="tab"
               aria-selected={isActive}
               aria-controls={`panel-${tab.mode}`}
@@ -124,7 +138,7 @@ export function ModeTabSwitcher({ activeMode, onModeChange }: ModeTabSwitcherPro
           display: flex;
           align-items: center;
           justify-content: center;
-          padding: 8px 16px;
+          padding: 8px;
           border: none;
           border-radius: 8px;
           background: transparent;

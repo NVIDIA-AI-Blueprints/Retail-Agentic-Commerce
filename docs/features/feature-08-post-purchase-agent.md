@@ -10,7 +10,7 @@ Generates human-like shipping updates using the Brand Persona configuration.
 
 ```json
 {
-  "company_name": "Acme T-Shirts",
+  "company_name": "Larkfield Supply Co.",
   "tone": "friendly",          // friendly | professional | casual | urgent
   "preferred_language": "en"   // en | es | fr
 }
@@ -34,7 +34,7 @@ Generates human-like shipping updates using the Brand Persona configuration.
 ```
 Hey John! Great news - your Classic Tee is on its way! 🚚
 Track your package: https://track.example.com/abc123
-- The Acme T-Shirts Team
+- The Larkfield Supply Co. Team
 ```
 
 ## Acceptance Criteria

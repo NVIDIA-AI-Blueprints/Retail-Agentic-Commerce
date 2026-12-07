@@ -47,6 +47,8 @@ If post-purchase/webhook behavior changes:
 - Shared checkout service: `src/merchant/domain/checkout/service.py`
 - DB models: `src/merchant/db/models.py`
 - Agent service integrations: `src/merchant/services/`
+- PAP (Poppy) discovery, sign-in, conversations, approvals, and the bundled demo Poppy client: `src/merchant/protocols/poppy/`
+- Mock backoffice systems the merchant agent and approved changes call: `src/merchant/backoffice/` (see `docs/features/feature-18-merchant-agent.md`)
 
 ## Runtime Commands
 

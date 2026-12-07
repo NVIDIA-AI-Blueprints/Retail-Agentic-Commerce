@@ -9,8 +9,11 @@ import { ConfirmationCard } from "./ConfirmationCard";
 import { StreamingText } from "./StreamingText";
 import { PaymentShippingForm } from "./PaymentShippingForm";
 import { ModeTabSwitcher } from "./ModeTabSwitcher";
-import { MerchantIframeContainer } from "./MerchantIframeContainer";
-import { SearchPromptBar } from "./SearchPromptBar";
+import { PoppyChat } from "./PoppyChat";
+import { POPPY_CHECKOUT_ENDPOINT } from "@/lib/api-client";
+import { POPPY_RESET_EVENT } from "@/lib/utils";
+import { PhoneAppBar, PhoneFrame } from "./PhoneFrame";
+import { AppsSdkChat } from "./AppsSdkChat";
 import { useCheckoutFlow } from "@/hooks/useCheckoutFlow";
 import { useACPLog } from "@/hooks/useACPLog";
 import { useAgentActivityLog } from "@/hooks/useAgentActivityLog";
@@ -139,11 +142,17 @@ function WebhookNotificationBanner({
           display: flex;
           align-items: flex-start;
           gap: 12px;
-          margin: 0 24px 16px 24px;
-          padding: 14px 16px;
-          background: linear-gradient(135deg, rgba(118, 185, 0, 0.12), rgba(118, 185, 0, 0.06));
-          border: 1px solid rgba(118, 185, 0, 0.25);
-          border-radius: 12px;
+          position: absolute;
+          top: 8px;
+          left: 8px;
+          right: 8px;
+          z-index: 40;
+          padding: 12px 14px;
+          background: rgba(30, 36, 28, 0.96);
+          border: 1px solid rgba(118, 185, 0, 0.3);
+          border-radius: 16px;
+          box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+          backdrop-filter: blur(12px);
           animation: slideDown 0.3s ease-out;
         }
 
@@ -381,20 +390,21 @@ interface WebhookNotification {
 
 interface AgentPanelProps {
   protocol: CheckoutProtocol;
+  activeMode: CheckoutMode;
+  onModeChange: (mode: CheckoutMode) => void;
+  onPoppySessionReady: () => void;
 }
 
-export function AgentPanel({ protocol }: AgentPanelProps) {
+export function AgentPanel({
+  protocol,
+  activeMode,
+  onModeChange,
+  onPoppySessionReady,
+}: AgentPanelProps) {
   const [messages] = useState<ChatMessageType[]>(mockChatMessages);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [showProducts, setShowProducts] = useState(false);
-  const [activeMode, setActiveMode] = useState<CheckoutMode>("native");
   const [notification, setNotification] = useState<WebhookNotification | null>(null);
-  const [appsSdkQuery, setAppsSdkQuery] = useState("");
-  const [appsSdkLastPrompt, setAppsSdkLastPrompt] = useState<ChatMessageType | null>(null);
-  const [appsSdkSearchRequest, setAppsSdkSearchRequest] = useState<{
-    query: string;
-    requestId: number;
-  } | null>(null);
   const acpLog = useACPLog();
   const agentActivityLog = useAgentActivityLog();
 
@@ -422,12 +432,17 @@ export function AgentPanel({ protocol }: AgentPanelProps) {
     setBillingAddress,
     proceedToPayment,
     backToSummary,
-  } = useCheckoutFlow(acpLog, agentActivityLog, protocol);
+  } = useCheckoutFlow(
+    acpLog,
+    agentActivityLog,
+    protocol,
+    activeMode === "poppy" ? POPPY_CHECKOUT_ENDPOINT : undefined
+  );
 
   useEffect(() => {
     reset();
     setIsModalOpen(false);
-  }, [protocol, reset]);
+  }, [activeMode, protocol, reset]);
 
   // Handle product selection - opens modal
   const handleSelectProduct = useCallback(
@@ -444,6 +459,12 @@ export function AgentPanel({ protocol }: AgentPanelProps) {
     // Reset checkout flow when closing modal
     reset();
   }, [reset]);
+
+  const handlePoppyReset = useCallback(() => {
+    handleCloseModal();
+    dismissNotification();
+    window.dispatchEvent(new Event(POPPY_RESET_EVENT));
+  }, [dismissNotification, handleCloseModal]);
 
   // Handle shipping change
   const handleShippingChange = useCallback(
@@ -487,29 +508,10 @@ export function AgentPanel({ protocol }: AgentPanelProps) {
   // Handle mode change
   const handleModeChange = useCallback(
     (mode: CheckoutMode) => {
-      setActiveMode(mode);
-      // Clear both panels when switching modes to start fresh
-      acpLog.clear();
-      agentActivityLog.clear();
-      // Clear server-side webhook store to ensure clean slate
-      Promise.allSettled([
-        fetch("/api/webhooks/acp", { method: "DELETE" }),
-        fetch("/api/webhooks/ucp", { method: "DELETE" }),
-      ]).catch(() => {
-        // Ignore errors - server may not be running
-      });
-      // Clear any post-purchase notification when switching tabs
+      onModeChange(mode);
       setNotification(null);
-      // Reset native checkout flow when switching modes
-      if (mode === "apps-sdk") {
-        reset();
-        setIsModalOpen(false);
-        setAppsSdkQuery("");
-        setAppsSdkLastPrompt(null);
-        setAppsSdkSearchRequest(null);
-      }
     },
-    [reset, acpLog, agentActivityLog]
+    [onModeChange]
   );
 
   // Handle Apps SDK checkout complete
@@ -521,19 +523,6 @@ export function AgentPanel({ protocol }: AgentPanelProps) {
     },
     []
   );
-
-  const handleAppsSdkSearch = useCallback((query: string) => {
-    const trimmedQuery = query.trim();
-    if (!trimmedQuery) return;
-    setAppsSdkLastPrompt({
-      id: `apps-sdk-${Date.now()}`,
-      role: "user",
-      content: trimmedQuery,
-      timestamp: new Date().toISOString(),
-    });
-    setAppsSdkSearchRequest({ query: trimmedQuery, requestId: Date.now() });
-    setAppsSdkQuery("");
-  }, []);
 
   // Handle continue from summary to payment form
   const handleContinueToPayment = useCallback(() => {
@@ -643,7 +632,7 @@ export function AgentPanel({ protocol }: AgentPanelProps) {
 
   return (
     <section
-      className="glass-panel flex-1 flex flex-col h-full overflow-hidden relative"
+      className="glass-panel client-agent-panel flex-1 flex flex-col h-full overflow-hidden relative"
       aria-label="Agent Panel"
     >
       {/* Glass Panel Header */}
@@ -657,58 +646,88 @@ export function AgentPanel({ protocol }: AgentPanelProps) {
       {/* Mode Tab Switcher */}
       <ModeTabSwitcher activeMode={activeMode} onModeChange={handleModeChange} />
 
-      {/* Webhook Notification Banner - shows post-purchase updates from merchant */}
-      {notification && (
-        <WebhookNotificationBanner notification={notification} onDismiss={dismissNotification} />
-      )}
+      {/* The client agent runs as an app on a generic phone. */}
+      <PhoneFrame>
+        {/* Post-purchase updates from the merchant arrive like a push notification. */}
+        {notification && (
+          <WebhookNotificationBanner notification={notification} onDismiss={dismissNotification} />
+        )}
 
-      {/* Native ACP Mode Content */}
-      {activeMode === "native" && (
-        <>
-          {/* Content area */}
-          <div className="glass-content flex-1 overflow-y-auto" style={{ padding: "24px 32px" }}>
-            <Stack gap="6">
-              {/* Chat message */}
-              <Stack gap="3">
-                {messages.map((message) => (
-                  <ChatMessage key={message.id} message={message} />
-                ))}
-              </Stack>
+        <div
+          id="panel-poppy"
+          role="tabpanel"
+          aria-labelledby="tab-poppy"
+          hidden={activeMode !== "poppy"}
+          className={activeMode === "poppy" ? "flex min-h-0 flex-1 flex-col" : "hidden"}
+        >
+          <PoppyChat
+            onSelect={handleSelectProduct}
+            onReset={handlePoppyReset}
+            onSessionReady={onPoppySessionReady}
+          />
+          {context.error && (
+            <ErrorDisplay error={context.error} onRetry={handleRetry} onDismiss={handleRetry} />
+          )}
+        </div>
 
-              {/* Error display */}
-              {context.error && (
-                <ErrorDisplay error={context.error} onRetry={handleRetry} onDismiss={handleRetry} />
-              )}
+        {/* Native ACP Mode Content */}
+        {activeMode === "native" && (
+          <div
+            id="panel-native"
+            role="tabpanel"
+            aria-labelledby="tab-native"
+            className="flex min-h-0 flex-1 flex-col"
+          >
+            <PhoneAppBar title="Shopping Assistant" subtitle="Agentic checkout" />
+            <div className="glass-content flex-1 overflow-y-auto">
+              <Stack gap="6">
+                {/* Chat message */}
+                <Stack gap="3">
+                  {messages.map((message) => (
+                    <ChatMessage key={message.id} message={message} />
+                  ))}
+                </Stack>
 
-              {/* Always show product grid */}
-              {!context.error && (
-                <div className="ml-2">
-                  <StreamingText
-                    text={INTRO_TEXT}
-                    speed={15}
-                    onComplete={handleTextComplete}
-                    className="text-secondary mb-5 block"
+                {/* Error display */}
+                {context.error && (
+                  <ErrorDisplay
+                    error={context.error}
+                    onRetry={handleRetry}
+                    onDismiss={handleRetry}
                   />
-                  <br />
-                  <div
-                    className={`transition-all duration-700 ease-out ${
-                      showProducts ? "opacity-100 translate-y-0" : "opacity-0 translate-y-4"
-                    }`}
-                  >
-                    {showProducts && (
-                      <ProductGrid
-                        products={mockProducts}
-                        onSelect={handleSelectProduct}
-                        animateEntrance
-                      />
-                    )}
-                  </div>
-                </div>
-              )}
-            </Stack>
-          </div>
+                )}
 
-          {/* Payment Modal */}
+                {/* Always show product grid */}
+                {!context.error && (
+                  <div className="ml-2">
+                    <StreamingText
+                      text={INTRO_TEXT}
+                      speed={15}
+                      onComplete={handleTextComplete}
+                      className="text-secondary mb-5 block"
+                    />
+                    <br />
+                    <div
+                      className={`transition-all duration-700 ease-out ${
+                        showProducts ? "opacity-100 translate-y-0" : "opacity-0 translate-y-4"
+                      }`}
+                    >
+                      {showProducts && (
+                        <ProductGrid
+                          products={mockProducts}
+                          onSelect={handleSelectProduct}
+                          animateEntrance
+                        />
+                      )}
+                    </div>
+                  </div>
+                )}
+              </Stack>
+            </div>
+          </div>
+        )}
+
+        {activeMode !== "apps-sdk" && (
           <PaymentModal isOpen={isAnyModalOpen} onClose={handleCloseModal}>
             {/* Loading state */}
             {context.isLoading && !checkoutData && <CheckoutSkeleton />}
@@ -755,35 +774,20 @@ export function AgentPanel({ protocol }: AgentPanelProps) {
               />
             )}
           </PaymentModal>
-        </>
-      )}
+        )}
 
-      {/* Apps SDK Mode Content */}
-      {activeMode === "apps-sdk" && (
-        <div className="flex flex-col flex-1 overflow-hidden">
-          {/* Show user's search query as chat message */}
-          {appsSdkLastPrompt && (
-            <div style={{ padding: "24px 32px 16px 32px" }}>
-              <ChatMessage message={appsSdkLastPrompt} />
-            </div>
-          )}
-          {/* Search bar */}
-          <div className="pb-3" style={{ paddingLeft: "16px", paddingRight: "16px" }}>
-            <SearchPromptBar
-              value={appsSdkQuery}
-              onChange={setAppsSdkQuery}
-              onSubmit={handleAppsSdkSearch}
-            />
+        {/* Apps SDK Mode Content */}
+        {activeMode === "apps-sdk" && (
+          <div
+            id="panel-apps-sdk"
+            role="tabpanel"
+            aria-labelledby="tab-apps-sdk"
+            className="flex flex-col flex-1 overflow-hidden"
+          >
+            <AppsSdkChat onCheckoutComplete={handleAppsSdkCheckoutComplete} />
           </div>
-          {/* Merchant widget iframe - only shown after search */}
-          {appsSdkSearchRequest && (
-            <MerchantIframeContainer
-              onCheckoutComplete={handleAppsSdkCheckoutComplete}
-              searchRequest={appsSdkSearchRequest}
-            />
-          )}
-        </div>
-      )}
+        )}
+      </PhoneFrame>
     </section>
   );
 }

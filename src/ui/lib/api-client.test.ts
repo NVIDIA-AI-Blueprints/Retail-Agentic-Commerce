@@ -267,6 +267,11 @@ describe("api-client protocol routing", () => {
                           { type: "tax", label: "Tax", amount: 675 },
                           { type: "total", label: "Total", amount: 7425 },
                         ],
+                        promotion: {
+                          action: "DISCOUNT_10_PCT",
+                          reason_codes: ["HIGH_INVENTORY"],
+                          reasoning: "Inventory is high, so a 10% discount helps it move.",
+                        },
                       },
                     ],
                     totals: [{ type: "total", label: "Total", amount: 7425 }],
@@ -288,6 +293,12 @@ describe("api-client protocol routing", () => {
     expect(session.line_items[0]?.base_amount).toBe(7500);
     expect(session.line_items[0]?.discount).toBe(750);
     expect(session.line_items[0]?.subtotal).toBe(6750);
+    // The merchant's promotion agent decision survives the UCP round trip.
+    expect(session.line_items[0]?.promotion).toEqual({
+      action: "DISCOUNT_10_PCT",
+      reason_codes: ["HIGH_INVENTORY"],
+      reasoning: "Inventory is high, so a 10% discount helps it move.",
+    });
   });
 
   it("sends tokenized payment instrument for UCP completion", async () => {
@@ -307,7 +318,7 @@ describe("api-client protocol routing", () => {
                     currency: "USD",
                     order: {
                       id: "order_ucp_123",
-                      permalink_url: "https://shop.example.com/orders/order_ucp_123",
+                      permalink_url: "https://shop.example/orders/order_ucp_123",
                     },
                     ucp: {
                       payment_handlers: {
@@ -342,7 +353,7 @@ describe("api-client protocol routing", () => {
     expect(session.order).toEqual({
       id: "order_ucp_123",
       checkout_session_id: "cs_ucp_1",
-      permalink_url: "https://shop.example.com/orders/order_ucp_123",
+      permalink_url: "https://shop.example/orders/order_ucp_123",
     });
 
     const firstCall = vi.mocked(global.fetch).mock.calls[0];

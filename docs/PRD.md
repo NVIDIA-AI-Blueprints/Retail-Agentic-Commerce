@@ -19,7 +19,7 @@ The platform implements **both protocols** to demonstrate production-grade comme
 
 Both protocols share the same intelligent agent layer (NAT-powered Promotion, Recommendation, and Post-Purchase agents) and backend services, showcasing how merchants can support multiple protocols simultaneously without duplicating business logic.
 
-**Protocol Toggle:** The Merchant Activity Panel provides a **tab switcher (ACP | UCP)** to toggle between protocols. The client agent flow remains unchanged - only the backend endpoints and protocol format change based on the toggle.
+**Protocol selection:** The checkout protocol follows the client mode. Poppy, the shopper's personal agent, talks to the merchant over the Personal Agent Protocol (PAP) and checks out over UCP; the ACP tab and Apps SDK use ACP. The Merchant Activity Panel's ACP and UCP tabs filter the logged requests, and its PAP tab shows the merchant's timeline for Poppy.
 
 **UCP scope in this project:** UCP support includes **Discovery + Checkout (REST + A2A)**. The A2A transport uses JSON-RPC 2.0 for agent-to-agent communication. Cart/Order/Identity Linking capabilities and MCP/Embedded transports are out of scope for this reference implementation.
 
@@ -295,7 +295,7 @@ The Post-Purchase Agent uses a **Brand Persona** for personalized messaging:
 
 ```json
 {
-  "company_name": "Acme T-Shirts",
+  "company_name": "Larkfield Supply Co.",
   "tone": "friendly",
   "preferred_language": "en"
 }

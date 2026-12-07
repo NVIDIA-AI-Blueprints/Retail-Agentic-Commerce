@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import ClassVar, Optional
 
+from sqlalchemy import UniqueConstraint
 from sqlmodel import Field, Relationship, SQLModel
 
 
@@ -212,6 +213,24 @@ class CheckoutSession(SQLModel, table=True):
     created_at: datetime = Field(default_factory=_utc_now)
     updated_at: datetime = Field(default_factory=_utc_now)
     expires_at: datetime | None = Field(default=None)
+
+
+class BackofficeRecord(SQLModel, table=True):
+    """One document in the mock backoffice systems (orders, quotes, refunds, ...).
+
+    The unique (kind, key) pair makes each write idempotent: an order line has one
+    adjustment, and an idempotency key has one reservation or refund.
+    """
+
+    __tablename__: ClassVar[str] = "backoffice_record"  # type: ignore[assignment]
+    __table_args__ = (UniqueConstraint("kind", "key"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    kind: str = Field(index=True)
+    key: str
+    customer_id: str | None = Field(default=None, index=True)
+    data_json: str
+    created_at: datetime = Field(default_factory=_utc_now)
 
 
 class AgentInvocationOutcome(SQLModel, table=True):

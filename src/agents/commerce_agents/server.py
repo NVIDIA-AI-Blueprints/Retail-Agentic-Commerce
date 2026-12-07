@@ -6,26 +6,32 @@
 import logging
 import os
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from importlib.resources import files
 from typing import Any
 
 import yaml
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from openinference.instrumentation import using_session
+from openinference.instrumentation.langchain import LangChainInstrumentor
 from opentelemetry import trace
 from phoenix.otel import register
 from pydantic import BaseModel, ConfigDict
 from pymilvus import AsyncMilvusClient
 
+from .backoffice import Backoffice
+from .merchant_agent import build_merchant_agent
 from .models import (
     ModelSettings,
     completion,
     create_chat_model,
     create_embedder,
     inference_status,
+    is_timeout,
 )
-from .recommendation import recommend
+from .poppy import build_stage_workflow
+from .recommendation import RecommendationOutputError, recommend
 from .retrieval import CatalogRetriever
 from .search import build_search_workflow
 
@@ -36,8 +42,12 @@ PROFILES = {
     "recommendation": 8004,
     "recommendation-ultrafast": 8004,
     "search": 8005,
+    "poppy": 8006,
+    "merchant": 8007,
 }
 TOOL_PROFILES = {"search", "recommendation-ultrafast"}
+# The merchant profile's ReAct stage; every other stage is a single model call.
+MERCHANT_AGENT_STAGE = "merchant_agent"
 type Workflow = Callable[[str], Awaitable[str]]
 
 
@@ -56,6 +66,7 @@ class Profile(BaseModel):
     stages: dict[str, StageSettings]
     tool_topic: str = ""
     max_iterations: int = 2
+    hedge_after_seconds: float | None = None
 
 
 class GenerateRequest(BaseModel):
@@ -78,8 +89,7 @@ def completion_with_fallback(name: str, run: Workflow) -> Workflow:
         try:
             return await run(input_message)
         except Exception as exc:
-            # Preserve the callers' invalid-JSON fallback and ARAG's missing
-            # branch handling without returning the input in an error string.
+            # Callers fall back on invalid JSON; never echo the input in an error.
             logger.warning("Agent stage %s failed (%s)", name, type(exc).__name__)
             return "Agent could not generate a response."
 
@@ -94,9 +104,30 @@ async def open_workflow(name: str, profile: Profile) -> AsyncIterator[Workflow]:
     if name in {"promotion", "post-purchase"}:
         stage = profile.stages["main"]
         run = completion(
-            name, models[stage.model], stage.system_prompt, trace.get_tracer(__name__)
+            name,
+            models[stage.model],
+            stage.system_prompt,
+            trace.get_tracer(__name__),
+            profile.hedge_after_seconds,
         )
         yield completion_with_fallback(name, run)
+        return
+
+    def stage_calls(prefix: str) -> dict[str, Workflow]:
+        # Stage failures raise, so callers get a retryable error rather than an
+        # empty result that looks like a real answer.
+        tracer = trace.get_tracer(__name__)
+        return {
+            label: completion(
+                prefix + label, models[stage.model], stage.system_prompt, tracer
+            )
+            for label, stage in profile.stages.items()
+            if label != MERCHANT_AGENT_STAGE
+        }
+
+    if name == "poppy":
+        # The shopper's personal agent: one model call per stage, no catalog access.
+        yield build_stage_workflow(stage_calls("poppy."))
         return
 
     milvus = AsyncMilvusClient(uri=os.getenv("MILVUS_URI", "http://localhost:19530"))
@@ -106,7 +137,21 @@ async def open_workflow(name: str, profile: Profile) -> AsyncIterator[Workflow]:
             milvus,
             collection_name=os.getenv("MILVUS_COLLECTION", "product_catalog"),
         )
-        if name in TOOL_PROFILES:
+        stages = stage_calls("merchant." if name == "merchant" else "")
+        if name == "merchant":
+            # The retailer's agent: the ReAct turn and the reply for approval outcomes.
+            agent = profile.stages[MERCHANT_AGENT_STAGE]
+            async with Backoffice.connect() as backoffice:
+                merchant = build_merchant_agent(
+                    models[agent.model],
+                    agent.system_prompt,
+                    backoffice,
+                    retriever.retrieve,
+                    retriever.read_products,
+                    max_iterations=profile.max_iterations,
+                )
+                yield build_stage_workflow(stages, merchant)
+        elif name in TOOL_PROFILES:
             stage = profile.stages["main"]
             yield build_search_workflow(
                 models[stage.model],
@@ -115,14 +160,6 @@ async def open_workflow(name: str, profile: Profile) -> AsyncIterator[Workflow]:
                 max_iterations=profile.max_iterations,
             )
         else:
-            tracer = trace.get_tracer(__name__)
-            stages = {
-                label: completion_with_fallback(
-                    label,
-                    completion(label, models[stage.model], stage.system_prompt, tracer),
-                )
-                for label, stage in profile.stages.items()
-            }
 
             async def run_recommendation(input_message: str) -> str:
                 return await recommend(
@@ -140,24 +177,20 @@ async def open_workflow(name: str, profile: Profile) -> AsyncIterator[Workflow]:
 
 
 def workflow_error(exc: Exception) -> dict[str, str]:
-    for prefix in ("No response received from agent", "LLM returned an empty response"):
-        if isinstance(exc, RuntimeError) and str(exc).startswith(prefix):
-            return {
-                "code": "workflow_error",
-                "details": "RuntimeError",
-                "message": prefix,
-            }
-    if inference_status(exc) == 429:
-        return {
-            "code": "workflow_error",
-            "details": "RuntimeError",
-            "message": "No response received from agent (Too Many Requests)",
-        }
-    return {
-        "code": "workflow_error",
-        "details": "RuntimeError",
-        "message": "Agent workflow failed",
-    }
+    # Callers retry on "No response received from agent": rate limits, timeouts, and
+    # unusable recommendation output are all transient.
+    known = ("No response received from agent", "LLM returned an empty response")
+    prefix = next((p for p in known if str(exc).startswith(p)), None)
+    message = "Agent workflow failed"
+    if isinstance(exc, RuntimeError) and prefix:
+        message = prefix
+    elif inference_status(exc) == 429:
+        message = "No response received from agent (Too Many Requests)"
+    elif is_timeout(exc):
+        message = "No response received from agent (Timeout)"
+    elif isinstance(exc, RecommendationOutputError):
+        message = "No response received from agent (Invalid Output)"
+    return {"code": "workflow_error", "details": "RuntimeError", "message": message}
 
 
 def create_app(name: str) -> FastAPI:
@@ -175,11 +208,15 @@ def create_app(name: str) -> FastAPI:
                 batch=True,
                 verbose=False,
             )
+            # Every LangChain model call, LangGraph node, and tool call becomes a
+            # span with its inputs, outputs, and token counts.
+            LangChainInstrumentor().instrument(tracer_provider=provider)
         try:
             async with open_workflow(name, profile) as run:
                 yield {"workflow": run, "tracer": trace.get_tracer(__name__)}
         finally:
             if provider is not None:
+                LangChainInstrumentor().uninstrument()
                 provider.shutdown()
 
     app = FastAPI(title=f"Commerce {name} agent", lifespan=lifespan)
@@ -194,13 +231,26 @@ def create_app(name: str) -> FastAPI:
     ) -> GenerateResponse | JSONResponse:
         run: Workflow = request.state.workflow
         tracer: trace.Tracer = request.state.tracer
-        with tracer.start_as_current_span(
-            f"{name}.generate",
-            attributes={"openinference.span.kind": "CHAIN"},
-            record_exception=False,
-        ) as span:
+        # Callers pass one ID per conversation, so Phoenix groups its traces into
+        # a session.
+        session = request.headers.get("X-Session-Id")
+        attributes = {
+            "openinference.span.kind": "CHAIN",
+            "input.value": body.input_message,
+            "input.mime_type": "application/json",
+        }
+        if session:
+            attributes["session.id"] = session
+        with (
+            tracer.start_as_current_span(
+                f"{name}.generate", attributes=attributes, record_exception=False
+            ) as span,
+            using_session(session) if session else nullcontext(),
+        ):
             try:
-                return GenerateResponse(value=await run(body.input_message))
+                value = await run(body.input_message)
+                span.set_attribute("output.value", value)
+                return GenerateResponse(value=value)
             except Exception as exc:
                 span.set_status(trace.StatusCode.ERROR)
                 logger.warning("%s workflow failed (%s)", name, type(exc).__name__)

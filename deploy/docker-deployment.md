@@ -42,6 +42,18 @@ export NIM_EMBED_MODEL_NAME=nvidia/Nemotron-3.5-Embed-1B-BF16
 
 The embedding service uses `nvcr.io/nim/nvidia/nemotron-embed:2.4.1`. Set `UID` to the cache owner's numeric user ID if it differs from the Compose default of `1000`. See the [NVIDIA Embedding NIM guide](https://docs.nvidia.com/nim/nemo-retriever/embedding/2.4/getting-started.html).
 
+**Optional, for the Poppy demo:**
+
+```bash
+# Public origin of the stack. Poppy's Direct Sign-In uses it as the OAuth issuer and
+# redirect origin, and the UI checks request origins against it. Defaults to
+# http://localhost. When you open the demo from another host, set it to that public
+# origin; it must use HTTPS unless the host is localhost.
+export POPPY_PUBLIC_ORIGIN_DOCKER=https://demo.example.com
+# Shared key for the internal mock backoffice. Change it for any shared deployment.
+export BACKOFFICE_API_KEY=<A_RANDOM_SECRET>
+```
+
 ## 2. Create Shared Docker Network (one-time)
 
 ```bash
@@ -77,7 +89,7 @@ curl http://localhost/psp/health
 curl http://localhost/apps-sdk/health
 ```
 
-The four [agent services](../src/agents/README.md) share the `commerce-agents:latest` image. Their `/health` and `/generate` endpoints are available on the Compose network.
+The six [agent services](../src/agents/README.md) (promotion, post-purchase, recommendation, search, Poppy, and the merchant agent) share the `commerce-agents:latest` image. Their `/health` and `/generate` endpoints are available on the Compose network.
 
 ## 5. Open the Application
 
@@ -101,7 +113,7 @@ Check from inside the merchant container:
 
 ```bash
 docker compose -f docker-compose.infra.yml -f docker-compose.yml exec merchant \
-  python -c "import urllib.request as u; print('promotion', u.urlopen('http://promotion-agent:8002/health', timeout=5).status); print('post-purchase', u.urlopen('http://post-purchase-agent:8003/health', timeout=5).status); print('recommendation', u.urlopen('http://recommendation-agent:8004/health', timeout=5).status); print('search', u.urlopen('http://search-agent:8005/health', timeout=5).status)"
+  python -c "import urllib.request as u; print('promotion', u.urlopen('http://promotion-agent:8002/health', timeout=5).status); print('post-purchase', u.urlopen('http://post-purchase-agent:8003/health', timeout=5).status); print('recommendation', u.urlopen('http://recommendation-agent:8004/health', timeout=5).status); print('search', u.urlopen('http://search-agent:8005/health', timeout=5).status); print('poppy', u.urlopen('http://poppy-agent:8006/health', timeout=5).status); print('merchant-agent', u.urlopen('http://merchant-agent:8007/health', timeout=5).status)"
 ```
 
 ### Stop Services

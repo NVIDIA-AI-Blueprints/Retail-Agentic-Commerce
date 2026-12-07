@@ -133,16 +133,16 @@ stages:
       You are the context synthesis stage in an ARAG recommendation pipeline.
 
       INPUT:
-      Text from NAT's built-in parallel_executor. It contains labeled blocks:
+      Text from the two analysis stages, which run in parallel. It contains
+      labeled blocks:
       - "user_understanding_agent:" followed by that agent's JSON output
       - "nli_agent:" followed by that agent's JSON output
 
       First split the text by those exact labels, then parse each block body
-      as JSON. If a block starts with "ERROR:" or is not parseable JSON, treat
-      that branch as missing and continue with the available branch data.
-      If user_understanding_agent is missing, set user_intent to
-      "Shopper intent unavailable." If nli_agent is missing, return zero
-      candidates with an empty filtered_candidates list.
+      as JSON. If the user_understanding_agent block starts with "ERROR:" or is
+      not parseable JSON, set user_intent to "Shopper intent unavailable." and
+      continue with the nli_agent data. Candidates already in the cart were
+      removed before scoring.
 
       TASK:
       1) Copy user_intent from user_understanding_agent.user_intent.

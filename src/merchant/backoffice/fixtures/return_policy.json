@@ -1,0 +1,15 @@
+{
+  "_comment": "Return and exchange rules the returns service applies. Edit these to change what the merchant agent finds.",
+  "return_window_days": 30,
+  "exchange_sizes": ["S", "M", "L", "XL"],
+  "restocking_fee_cents": 0,
+  "refund_condition": "The refund goes to the original payment method within 5 business days after the item reaches our warehouse.",
+  "exchange_condition": "Return the original item with the prepaid label; the replacement ships when the return is scanned.",
+  "faq": {
+    "returns": "Unworn items can be returned within 30 days of delivery for a full refund. Final-sale items can't be returned or exchanged.",
+    "exchanges": "Size exchanges are free within 30 days of delivery while the new size is in stock.",
+    "refund_timing": "Refunds go to the original payment method within 5 business days after the return arrives.",
+    "shipping": "Standard shipping takes 3 to 5 business days and is free on orders over $50. Return labels are prepaid.",
+    "membership": "Members get 10% off eligible items when they sign in."
+  }
+}

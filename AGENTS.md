@@ -30,6 +30,8 @@ This project implements ACP/UCP flows with strict architecture contracts. Do not
 |-----------|------------------|
 | ACP endpoints, checkout, delegation, webhooks | `docs/specs/acp-spec.md` |
 | UCP flows, discovery, A2A transport | `docs/specs/ucp-spec.md` |
+| Poppy and PAP conversations, Direct Sign-In, approvals | `docs/features/feature-17-ucp-integration.md#poppy-shopping-demo` and the [Personal Agent Protocol spec](https://personalagentprotocol.org) |
+| Merchant agent, its tools, mock backoffice, fulfillment | `docs/features/feature-18-merchant-agent.md` |
 | Apps SDK MCP tools and widget behavior | `docs/specs/apps-sdk-spec.md` |
 | Agent integration details | `src/agents/README.md` |
 | System architecture and data flow | `docs/architecture.md` |
@@ -57,7 +59,7 @@ Validate:
 - A2A methods: `a2a.ucp.checkout.create|get|update|complete|cancel`
 - Discovery contract: `/.well-known/ucp`
 
-Note: Merchant Activity ACP/UCP tabs switch backend protocol behavior. Apps SDK mode remains ACP-only.
+The merchant inspector's PAP tab shows the merchant's protocol timeline (from `/poppy/demo/trace`); the ACP and UCP tabs filter logged requests. The checkout protocol follows the client mode: Poppy uses UCP, and the ACP tab and Apps SDK use ACP.
 
 #### Apps SDK Specification (`docs/specs/apps-sdk-spec.md`)
 Use when working on MCP tool schemas, widget lifecycle, cart/checkout tools, and recommendation/search behavior.
@@ -147,6 +149,8 @@ Backend:
 - UCP discovery: `src/merchant/protocols/ucp/api/routes/discovery.py`
 - UCP schemas: `src/merchant/protocols/ucp/api/schemas/`
 - UCP services: `src/merchant/protocols/ucp/services/`
+- PAP and Poppy: `src/merchant/protocols/poppy/` (`routes.py` public PAP and OAuth routes, `demo.py` bundled demo client, `order_service.py` approved fulfillment)
+- Mock backoffice (OMS, inventory, returns, pricing, payments, support): `src/merchant/backoffice/`
 
 Frontend:
 - Main layout: `src/ui/app/page.tsx`
@@ -158,6 +162,9 @@ Frontend:
 Agents:
 - Workflows: `src/agents/commerce_agents/`
 - Agent configs: `src/agents/commerce_agents/configs/`
+- Merchant agent (ReAct tools): `src/agents/commerce_agents/merchant_agent.py`, backoffice client `src/agents/commerce_agents/backoffice.py`
+- Poppy agent: `src/agents/commerce_agents/poppy.py`
+- Merchant agent design: `docs/features/feature-18-merchant-agent.md`
 
 ## Runtime Commands (Canonical)
 
@@ -195,6 +202,8 @@ uv run --project src/agents --frozen --env-file .env python -m commerce_agents p
 uv run --project src/agents --frozen --env-file .env python -m commerce_agents post-purchase --port 8003
 uv run --project src/agents --frozen --env-file .env python -m commerce_agents recommendation --port 8004
 uv run --project src/agents --frozen --env-file .env python -m commerce_agents search --port 8005
+uv run --project src/agents --frozen --env-file .env python -m commerce_agents poppy --port 8006
+uv run --project src/agents --frozen --env-file .env python -m commerce_agents merchant --port 8007
 ```
 
 ### Health checks
@@ -209,13 +218,15 @@ curl http://localhost:8002/health
 curl http://localhost:8003/health
 curl http://localhost:8004/health
 curl http://localhost:8005/health
+curl http://localhost:8006/health
+curl http://localhost:8007/health
 ```
 
 For full Docker deployment, commerce agents are internal-only by default. Check from the merchant container:
 
 ```bash
 docker compose -f docker-compose.infra.yml -f docker-compose.yml exec merchant \
-  python -c "import urllib.request as u; print('promotion', u.urlopen('http://promotion-agent:8002/health', timeout=5).status); print('post-purchase', u.urlopen('http://post-purchase-agent:8003/health', timeout=5).status); print('recommendation', u.urlopen('http://recommendation-agent:8004/health', timeout=5).status); print('search', u.urlopen('http://search-agent:8005/health', timeout=5).status)"
+  python -c "import urllib.request as u; print('promotion', u.urlopen('http://promotion-agent:8002/health', timeout=5).status); print('post-purchase', u.urlopen('http://post-purchase-agent:8003/health', timeout=5).status); print('recommendation', u.urlopen('http://recommendation-agent:8004/health', timeout=5).status); print('search', u.urlopen('http://search-agent:8005/health', timeout=5).status); print('poppy', u.urlopen('http://poppy-agent:8006/health', timeout=5).status); print('merchant-agent', u.urlopen('http://merchant-agent:8007/health', timeout=5).status)"
 ```
 
 If an agent health check fails, inspect logs before changing code:
@@ -225,6 +236,8 @@ docker compose -f docker-compose.infra.yml -f docker-compose.yml logs --tail 200
 docker compose -f docker-compose.infra.yml -f docker-compose.yml logs --tail 200 post-purchase-agent
 docker compose -f docker-compose.infra.yml -f docker-compose.yml logs --tail 200 recommendation-agent
 docker compose -f docker-compose.infra.yml -f docker-compose.yml logs --tail 200 search-agent
+docker compose -f docker-compose.infra.yml -f docker-compose.yml logs --tail 200 poppy-agent
+docker compose -f docker-compose.infra.yml -f docker-compose.yml logs --tail 200 merchant-agent
 ```
 
 ## Quality Gates (Canonical)
@@ -258,7 +271,7 @@ Checkout flow:
 Three-panel layout:
 - Client Agent Panel: product selection + checkout modal
 - Merchant Server Panel: protocol events + session state
-- Agent Activity Panel: promotion reasoning and signals
+- Agent Activity Panel: merchant message exchanges in Poppy, promotion signals in checkout modes
 
 Frontend env (`src/ui/.env.local`):
 ```env
