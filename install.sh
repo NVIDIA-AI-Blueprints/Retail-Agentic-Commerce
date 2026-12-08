@@ -187,17 +187,18 @@ fi
 # =============================================================================
 info "Installing dependencies..."
 
+# uv sync creates each project's .venv when it is missing and reuses it on
+# reruns; recent uv versions refuse `uv venv` over an existing environment.
+
 # Root venv
 info "Setting up root Python environment..."
 cd "$ROOT_DIR"
-uv venv --quiet 2>/dev/null || uv venv
 uv sync --quiet 2>/dev/null || uv sync
 ok "Root venv ready ($ROOT_VENV)"
 
 # Agents venv
 info "Setting up agents Python environment..."
 cd "$AGENTS_DIR"
-uv venv --quiet 2>/dev/null || uv venv
 uv sync --frozen --extra dev
 ok "Agents venv ready ($AGENTS_VENV)"
 

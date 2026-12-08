@@ -11,6 +11,7 @@ assistant. The merchant service hosts the retailer's reply stage and dispatches
 
 import asyncio
 import difflib
+import json
 import logging
 import os
 import re
@@ -134,6 +135,26 @@ TEXT_STAGES: dict[str, type[BaseModel]] = {
     "shopper_present": PoppyReply,
     "merchant_reply": MerchantReply,
 }
+# The merchant's reply words an outcome its code already decided. A stray key there,
+# such as "approved", means the model misread the outcome, so the stage fails.
+STRICT_STAGES = frozenset({"merchant_reply"})
+
+
+def without_stray_keys(schema: type[BaseModel], output: str, role: str) -> BaseModel:
+    """Validate a stage's JSON, dropping top-level keys the schema doesn't define.
+
+    Anything else wrong, such as broken JSON or a missing or overlong reply, still
+    fails validation.
+    """
+    try:
+        return schema.model_validate_json(output)
+    except ValidationError as error:
+        if any(problem["type"] != "extra_forbidden" for problem in error.errors()):
+            raise
+    data = json.loads(output)
+    kept = {key: value for key, value in data.items() if key in schema.model_fields}
+    logger.warning("Dropped %s from the %s output", sorted(data.keys() - kept), role)
+    return schema.model_validate_json(json.dumps(kept))
 
 
 def confirmed_choice(choice: RetailerChoice, request: Request) -> RetailerChoice:
@@ -215,12 +236,16 @@ def build_stage_workflow(
 
         async def ask(prompt: str) -> BaseModel:
             # Small models now and then add a field or break the JSON. The schema
-            # stays strict, and one more try usually fixes it.
+            # stays strict, and one more try usually fixes it. When that try only
+            # adds fields, they are dropped rather than failing the user's turn.
             try:
                 return schema.model_validate_json(await stage(prompt))
             except ValidationError:
                 logger.warning("Retrying %s after invalid output", request.role)
-                return schema.model_validate_json(await stage(prompt))
+            output = await stage(prompt)
+            if request.role in STRICT_STAGES:
+                return schema.model_validate_json(output)
+            return without_stray_keys(schema, output, request.role)
 
         async with asyncio.timeout(MODEL_TIMEOUT):
             return await answer(request, include, ask)

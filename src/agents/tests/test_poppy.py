@@ -473,3 +473,48 @@ async def test_a_stage_retries_once_when_the_model_adds_a_field() -> None:
         "reply": "Larkfield can exchange it."
     }
     assert present.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_a_retry_that_still_adds_fields_keeps_the_reply_without_them() -> None:
+    present = AsyncMock(
+        side_effect=[
+            '{"reply":"Larkfield has three tees.","":""}',
+            '{"reply":"Larkfield has three tees.","is_task_complete":true}',
+        ]
+    )
+    run = workflow(shopper_present=present)
+    request = {
+        "role": "shopper_present",
+        "message": "Find a tee",
+        "facts": {"retailer": "Larkfield Supply Co."},
+    }
+
+    assert json.loads(await run(json.dumps(request))) == {
+        "reply": "Larkfield has three tees."
+    }
+    assert present.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "output",
+    [
+        '{"is_task_complete":true}',
+        '{"reply":"' + "x" * 701 + '","is_user":false}',
+        '{"reply":"Larkfield has three tees."',
+    ],
+    ids=["missing-reply", "overlong-reply", "broken-json"],
+)
+async def test_a_retry_with_more_wrong_than_added_fields_still_fails(
+    output: str,
+) -> None:
+    run = workflow(shopper_present=AsyncMock(return_value=output))
+    request = {
+        "role": "shopper_present",
+        "message": "Find a tee",
+        "facts": {"retailer": "Larkfield Supply Co."},
+    }
+
+    with pytest.raises(ValidationError):
+        await run(json.dumps(request))

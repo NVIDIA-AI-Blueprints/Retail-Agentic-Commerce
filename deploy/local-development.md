@@ -74,9 +74,8 @@ Run each service in a separate terminal:
 
 ```bash
 # Terminal 1
-uv venv
-source .venv/bin/activate
 uv sync
+source .venv/bin/activate
 uvicorn src.merchant.main:app --reload
 ```
 

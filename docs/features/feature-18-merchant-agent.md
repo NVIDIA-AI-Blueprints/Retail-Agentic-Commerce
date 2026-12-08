@@ -79,7 +79,7 @@ routes.
 
 | Tool | Backoffice call | What code decides |
 |---|---|---|
-| `search_products` | Milvus catalog search, then `GET /pricing` | Matches, with exact-text fallback; price, stock, and budget filter |
+| `search_products` | Milvus catalog search, then `GET /pricing` | Matches, with exact-text fallback; category filter (the model must choose a category, or `any` for open requests); price, stock, and budget filter |
 | `get_offers` | `GET /pricing` | List and member prices; offers sign-in to non-members |
 | `find_orders` | `GET /oms/customers/{id}/orders` | Only this customer's orders; sign-in required first |
 | `check_exchange` | `GET /oms/customers/{id}/orders`, `POST /returns/quotes`, `GET /returns/policy` | Window, final sale, prior requests, size, replacement stock; attaches an eligible quote as the proposal |

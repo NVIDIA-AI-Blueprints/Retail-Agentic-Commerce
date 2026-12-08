@@ -34,7 +34,11 @@ type Json = dict[str, Any]
 type Retrieve = Callable[[str], Awaitable[list[Json]]]
 type ReadProducts = Callable[[str | None], Awaitable[list[Json]]]
 type SignIn = Literal["orders", "member"]
-type Category = Literal["tops", "bottoms", "outerwear", "accessories", "footwear"]
+# search_products requires a category: left optional, the model often omitted it, and
+# other kinds of product near the query showed as cards. "any" searches every kind.
+type Category = Literal[
+    "tops", "bottoms", "outerwear", "accessories", "footwear", "any"
+]
 CATALOG_DISTANCE_CUTOFF = 2.0
 SEMANTIC_TIMEOUT = 6
 CATALOG_READ_TIMEOUT = 3
@@ -339,17 +343,23 @@ def build_tools(
 
     @tool(parse_docstring=True)
     async def search_products(
-        query: str, category: Category | None = None, max_price: float | None = None
+        query: str, category: Category, max_price: float | None = None
     ) -> str:
         """Search the catalog for products to show the shopper. The shopper sees the
         products you find as cards with prices.
 
         Args:
             query: What to look for, such as "linen shirt" or "black jeans".
-            category: The product category, or null when unsure.
+            category: The kind of product the shopper named, so other kinds don't
+                show as cards: tops for tees and shirts; bottoms for jeans, chinos,
+                shorts, and joggers; outerwear for jackets and hoodies; accessories
+                for belts, sunglasses, and hats; footwear for shoes. Use any for open
+                requests, such as a gift idea.
             max_price: The shopper's budget per item in US dollars, or null.
         """
-        ids, mode = await find_products(query, category, retrieve, read_products)
+        ids, mode = await find_products(
+            query, None if category == "any" else category, retrieve, read_products
+        )
         budget = round(max_price * 100) if max_price is not None else None
         found: list[Json] = []
         for price in await backoffice.prices(ids[:12]):

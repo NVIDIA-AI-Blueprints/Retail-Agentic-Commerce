@@ -62,6 +62,13 @@ PRICES = [
         "member_price": 4050,
         "in_stock": True,
     },
+    {
+        "product_id": "prod_14",
+        "name": "Baseball Cap",
+        "list_price": 1500,
+        "member_price": 1350,
+        "in_stock": True,
+    },
 ]
 
 
@@ -252,6 +259,37 @@ async def test_search_applies_the_budget_and_offers_member_sign_in() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("category", "products"),
+    [("any", ["prod_14", "prod_1"]), ("tops", ["prod_1"])],
+)
+async def test_a_category_keeps_other_kinds_of_product_off_the_cards(
+    category: str, products: list[str]
+) -> None:
+    # Semantic search ranks a cheap cap near "lightweight tee"; only the category
+    # keeps it from showing as a card alongside the tee.
+    retrieve = AsyncMock(
+        return_value=[
+            {"document_id": item, "metadata": {"distance": 1.5, "category": kind}}
+            for item, kind in (("prod_14", "accessories"), ("prod_1", "tops"))
+        ]
+    )
+    turn, _, _ = await run_turn(
+        [
+            call(
+                "search_products",
+                query="lightweight tee",
+                category=category,
+                max_price=35,
+            ),
+            answer("Here is a tee under $35."),
+        ],
+        retrieve=retrieve,
+    )
+    assert set(turn["products"]) == set(products)
+
+
+@pytest.mark.asyncio
 async def test_the_tool_loop_is_bounded() -> None:
     with pytest.raises(RuntimeError, match="step limit"):
         await run_turn(
@@ -379,8 +417,8 @@ async def test_searches_in_one_turn_add_up() -> None:
     retrieve = AsyncMock(side_effect=[found("prod_1"), found("prod_4")])
     turn, _, _ = await run_turn(
         [
-            call("search_products", "1", query="tee", max_price=30),
-            call("search_products", "2", query="premium tee"),
+            call("search_products", "1", query="tee", category="any", max_price=30),
+            call("search_products", "2", query="premium tee", category="any"),
             answer("Here are two tees."),
         ],
         retrieve=retrieve,
