@@ -74,7 +74,7 @@ def with_poppy(agent: AgentStub) -> AgentStub:
             # Each request names the bundled retailer unless a test says otherwise.
             assert isinstance(facts, dict) and facts["retailers"] == [RETAILER]
             return RetailerChoice(
-                retailer=RETAILER, mentioned_as="Larkfield"
+                asks_retailer=True, retailer=RETAILER, mentioned_as="Larkfield"
             ).model_dump_json()
         if role == "shopper_present":
             assert isinstance(facts, dict)
@@ -667,6 +667,7 @@ def test_poppy_asks_which_store_before_contacting_any_retailer(
             route_facts.append(dict(facts))
             named = message == "Larkfield"
             return RetailerChoice(
+                asks_retailer=True,
                 retailer=RETAILER if named else None,
                 mentioned_as="Larkfield" if named else None,
             ).model_dump_json()
@@ -720,7 +721,9 @@ def test_poppy_never_contacts_a_retailer_outside_its_directory(
         role: str, _message: str, _history: object, *, facts: object = None
     ) -> str:
         if role == "shopper_route":
-            return RetailerChoice(unreachable_store="Fernhill").model_dump_json()
+            return RetailerChoice(
+                asks_retailer=True, unreachable_store="Fernhill"
+            ).model_dump_json()
         assert role == "shopper_chat"
         assert facts == {"retailers": [RETAILER], "unreachable_store": "Fernhill"}
         return json.dumps({"reply": "I can't reach Fernhill Outfitters."})
@@ -748,7 +751,7 @@ def test_poppy_chat_sees_the_user_side_and_only_its_last_reply(
         role: str, _message: str, history: object, *, facts: object = None
     ) -> str:
         if role == "shopper_route":
-            return RetailerChoice().model_dump_json()
+            return RetailerChoice(asks_retailer=False).model_dump_json()
         assert role == "shopper_chat"
         assert isinstance(history, list) and isinstance(facts, dict)
         calls.append(([f"{item.role}:{item.text}" for item in history], dict(facts)))
@@ -767,3 +770,59 @@ def test_poppy_chat_sees_the_user_side_and_only_its_last_reply(
         {"retailers": [RETAILER], "previous_reply": "Hi! What can I help you with?"},
     )
     assert client.get("/poppy/demo/trace", headers=GATEWAY).json() == {"steps": []}
+
+
+def test_thanks_get_poppys_reply_and_never_resend_the_last_request(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # After the retailer handled a request, "Thank you" asks it nothing new. Sending it
+    # on made the retailer's agent re-run its last request, so Poppy replies itself.
+    briefs: list[str] = []
+
+    async def agent(
+        role: str, message: str, _history: object, *, facts: object = None
+    ) -> str:
+        if role == "shopper":
+            assert facts == {"retailer": RETAILER}
+            briefs.append(message)
+            return ShopperDecision(message=message, ack=POPPY_ACK).model_dump_json()
+        if role == "shopper_chat":
+            # Poppy knows which retailer the chat is with, so it doesn't ask.
+            assert isinstance(facts, dict)
+            assert facts["current_retailer"] == RETAILER
+            return json.dumps({"reply": "You're welcome!"})
+        return ANSWERED
+
+    poppy = with_poppy(agent)
+
+    async def stages(
+        role: str, message: str, history: object, *, facts: object = None
+    ) -> str:
+        if role == "shopper_route":
+            # The routing model decides; this stands in for its call on each message.
+            return RetailerChoice(
+                asks_retailer=message != "Thank you", retailer=RETAILER
+            ).model_dump_json()
+        return await poppy(role, message, history, facts=facts)
+
+    monkeypatch.setattr("src.merchant.protocols.poppy.demo.call_agent", stages)
+    monkeypatch.setattr("src.merchant.protocols.poppy.routes.call_agent", agent)
+
+    def say(message: str) -> dict[str, Any]:
+        reply = client.post(
+            "/poppy/demo/turn", headers=GATEWAY, json={"message": message}
+        )
+        assert reply.status_code == 200, reply.text
+        return reply.json()
+
+    say("Exchange my Larkfield V-Neck Tee for a medium")
+    steps = client.get("/poppy/demo/trace", headers=GATEWAY).json()["steps"]
+
+    thanks = say("Thank you")
+    assert thanks["reply"] == "You're welcome!"
+    assert thanks["intent"] == "poppy_chat"
+    assert briefs == ["Exchange my Larkfield V-Neck Tee for a medium"]
+    assert client.get("/poppy/demo/trace", headers=GATEWAY).json()["steps"] == steps
+    # The chat keeps its retailer, so the next request goes straight to it.
+    assert say("When will the medium ship?")["merchant_name"] == RETAILER
+    assert briefs[-1] == "When will the medium ship?"

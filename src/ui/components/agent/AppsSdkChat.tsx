@@ -7,18 +7,14 @@ import { ChatComposer } from "./ChatComposer";
 import { ChatMessage } from "./ChatMessage";
 import { MerchantIframeContainer } from "./MerchantIframeContainer";
 import { PhoneAppBar } from "./PhoneFrame";
-import { SuggestedPrompts, type SuggestedPrompt } from "./SuggestedPrompts";
+import { SuggestedPrompts } from "./SuggestedPrompts";
 
 interface AssistantTurn {
   reply: string;
   search: string | null;
 }
 
-const PROMPTS: SuggestedPrompt[] = [
-  "Show me some shoes",
-  "I need some pants",
-  "I'm looking for jackets",
-].map((text) => ({ label: text, text }));
+const PROMPTS = ["Show me some shoes", "I need some pants", "I'm looking for jackets"];
 const GREETING = "Hi! What are you shopping for today? Try one of these:";
 
 /**
@@ -97,14 +93,6 @@ export function AppsSdkChat({ onCheckoutComplete }: { onCheckoutComplete: (id: s
         )}
       </div>
       <div className="chat-composer">
-        {messages.length > 0 && (
-          <SuggestedPrompts
-            prompts={PROMPTS}
-            onPick={(text) => void send(text)}
-            disabled={thinking}
-            compact
-          />
-        )}
         <ChatComposer
           label="Message the shopping assistant"
           placeholder="Message the assistant"

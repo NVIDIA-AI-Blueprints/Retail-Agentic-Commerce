@@ -196,6 +196,7 @@ async def test_route_drops_the_current_retailer_when_the_user_names_another_stor
     route = AsyncMock(
         return_value=json.dumps(
             {
+                "asks_retailer": True,
                 "retailer": "Larkfield Supply Co.",
                 "mentioned_as": None,
                 "unreachable_store": "Fernhill",
@@ -217,7 +218,10 @@ async def test_route_drops_the_current_retailer_when_the_user_names_another_stor
         )
     )
 
-    assert json.loads(result) == {"unreachable_store": "Fernhill"}
+    assert json.loads(result) == {
+        "asks_retailer": True,
+        "unreachable_store": "Fernhill",
+    }
 
 
 @pytest.mark.parametrize(
@@ -234,7 +238,9 @@ async def test_route_keeps_only_retailers_the_user_named(
     expected: str | None,
 ) -> None:
     route = AsyncMock(
-        return_value=json.dumps({"retailer": retailer, "mentioned_as": mentioned_as})
+        return_value=json.dumps(
+            {"asks_retailer": True, "retailer": retailer, "mentioned_as": mentioned_as}
+        )
     )
     run = workflow(shopper_route=route)
     facts: dict[str, object] = {"retailers": ["Larkfield Supply Co."]}
@@ -253,6 +259,58 @@ async def test_route_keeps_only_retailers_the_user_named(
     )
 
     assert json.loads(result).get("retailer") == expected
+
+
+@pytest.mark.asyncio
+async def test_route_keeps_the_call_that_thanks_ask_nothing_of_the_retailer() -> None:
+    # During a conversation with the retailer, a thank-you keeps the retailer but asks
+    # it nothing, so the merchant demo has Poppy reply instead of re-sending a request.
+    route = AsyncMock(
+        return_value=json.dumps(
+            {"asks_retailer": False, "retailer": "Larkfield Supply Co."}
+        )
+    )
+    run = workflow(shopper_route=route)
+
+    result = await run(
+        json.dumps(
+            {
+                "role": "shopper_route",
+                "message": "Thank you",
+                "history": [
+                    {"role": "user", "text": "Exchange my Larkfield V-Neck Tee"},
+                    {"role": "assistant", "text": "Your exchange is recorded."},
+                ],
+                "facts": {
+                    "retailers": ["Larkfield Supply Co."],
+                    "current_retailer": "Larkfield Supply Co.",
+                },
+            }
+        )
+    )
+
+    assert json.loads(result) == {
+        "asks_retailer": False,
+        "retailer": "Larkfield Supply Co.",
+    }
+
+
+@pytest.mark.asyncio
+async def test_route_must_decide_whether_the_message_asks_the_retailer() -> None:
+    route = AsyncMock(return_value='{"retailer":"Larkfield Supply Co."}')
+    run = workflow(shopper_route=route)
+
+    with pytest.raises(ValidationError, match="asks_retailer"):
+        await run(
+            json.dumps(
+                {
+                    "role": "shopper_route",
+                    "message": "Thank you",
+                    "facts": {"retailers": ["Larkfield Supply Co."]},
+                }
+            )
+        )
+    assert route.await_count == 2
 
 
 @pytest.mark.asyncio

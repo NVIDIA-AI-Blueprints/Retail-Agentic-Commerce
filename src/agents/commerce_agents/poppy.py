@@ -76,10 +76,13 @@ class Request(BaseModel):
 
 
 class RetailerChoice(BaseModel):
-    """The retailer a request is for, and the user's own words that name it."""
+    """Whether the newest message is for a retailer, which one, and the user's words."""
 
     model_config = ConfigDict(extra="forbid")
 
+    # Thanks and small talk ask nothing of a retailer. Poppy replies to them itself, so
+    # the retailer isn't sent its last request again. Required, so the model decides.
+    asks_retailer: bool
     retailer: Annotated[MessageText, Field(max_length=150)] | None = None
     mentioned_as: Annotated[MessageText, Field(max_length=150)] | None = None
     # A store the user named that Poppy can't reach; it rules out any choice.
@@ -165,15 +168,17 @@ def confirmed_choice(choice: RetailerChoice, request: Request) -> RetailerChoice
     """
     facts = request.facts or {}
     reachable = facts.get("retailers")
+    # The model's call on whether the message asks a retailer anything always stands.
+    no_retailer = choice.model_copy(update={"retailer": None, "mentioned_as": None})
     if choice.unreachable_store:
         # The user named another store, so this is not for any retailer in reach.
-        return RetailerChoice(unreachable_store=choice.unreachable_store)
+        return no_retailer
     if (
         choice.retailer is None
         or not isinstance(reachable, list)
         or choice.retailer not in reachable
     ):
-        return RetailerChoice()
+        return no_retailer
     if choice.retailer == facts.get("current_retailer"):
         return choice
     said = " ".join(
@@ -182,7 +187,7 @@ def confirmed_choice(choice: RetailerChoice, request: Request) -> RetailerChoice
     ).casefold()
     words = (choice.mentioned_as or "").strip().casefold()
     if not words or words not in said or not names_retailer(words, choice.retailer):
-        return RetailerChoice()
+        return no_retailer
     return choice
 
 

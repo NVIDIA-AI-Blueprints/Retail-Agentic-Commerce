@@ -9,7 +9,7 @@ import { ChatComposer } from "./ChatComposer";
 import { ChatMessage } from "./ChatMessage";
 import { PhoneAppBar } from "./PhoneFrame";
 import { ProductGrid } from "./ProductGrid";
-import { SuggestedPrompts, type SuggestedPrompt } from "./SuggestedPrompts";
+import { SuggestedPrompts } from "./SuggestedPrompts";
 
 interface PoppyProduct {
   id: string;
@@ -71,16 +71,13 @@ const RESUME_FAILED =
  * Sample requests, each naming a store from Poppy's directory, because Poppy only
  * contacts a retailer the user names.
  */
-function samplePrompts(retailers: { name: string }[]): SuggestedPrompt[] {
+function samplePrompts(retailers: { name: string }[]): string[] {
   const store = retailers[0]?.name;
   if (!store) return [];
   return [
-    {
-      label: "Find a tee under $35",
-      text: `Find a lightweight tee under $35 at ${store} and check my member price`,
-    },
-    { label: "Return my Classic Tee", text: `Return the Classic Tee from my ${store} order` },
-    { label: "Exchange my V-Neck Tee", text: `Exchange my ${store} V-Neck Tee for a medium` },
+    `Find a lightweight tee under $35 at ${store} and check my member price`,
+    `Return the Classic Tee from my ${store} order`,
+    `Exchange my ${store} V-Neck Tee for a medium`,
   ];
 }
 
@@ -491,14 +488,6 @@ export function PoppyChat({ onSelect, onReset, onSessionReady }: PoppyChatProps)
         )}
       </div>
       <div className="chat-composer">
-        {messages.length > 0 && (
-          <SuggestedPrompts
-            prompts={prompts}
-            onPick={(text) => void send(text)}
-            disabled={loadingSession || busy || retryApproval}
-            compact
-          />
-        )}
         <ChatComposer
           ref={input}
           label="Message Poppy"

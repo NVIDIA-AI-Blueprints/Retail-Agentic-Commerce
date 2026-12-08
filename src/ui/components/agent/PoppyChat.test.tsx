@@ -130,6 +130,8 @@ describe("Poppy shopper", () => {
     const consent = await screen.findByRole("button", { name: "Sign in with demo account" });
     expect(screen.getByRole("heading", { name: "Sign in to Larkfield Supply Co." })).toBeVisible();
     expect(screen.getByText("Demo account · No credentials needed")).toBeVisible();
+    // Once the chat starts, the suggestions leave the room to the conversation.
+    expect(screen.queryByRole("button", { name: prompt })).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(2);
     fireEvent.click(consent);
 

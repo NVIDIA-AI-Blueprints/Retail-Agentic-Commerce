@@ -1652,21 +1652,6 @@ body {
   background: rgba(118, 185, 0, 0.24);
 }
 
-.suggested-prompt-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.suggested-prompt-chips .suggested-prompt {
-  padding: 5px 12px;
-  font-size: 12px;
-  white-space: nowrap;
-}
-
 .apps-sdk-thinking,
 .apps-sdk-error {
   font-size: 13px;

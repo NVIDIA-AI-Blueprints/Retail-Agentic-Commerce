@@ -76,6 +76,9 @@ from src.merchant.protocols.poppy.routes import (
 class RetailerChoice(BaseModel):
     """The retailer Poppy's request is for, grounded in the user's own words."""
 
+    # False for thanks and small talk: Poppy replies itself, and the retailer isn't
+    # sent its last request again.
+    asks_retailer: bool
     retailer: str | None = Field(default=None, min_length=1, max_length=150)
     mentioned_as: str | None = Field(default=None, max_length=150)
     unreachable_store: str | None = Field(default=None, max_length=150)
@@ -1133,13 +1136,19 @@ async def turn(body: Turn, request: Request) -> JSONResponse:
         choice = await _ask_poppy(
             RetailerChoice, "shopper_route", body.message, shopper.history, route_facts
         )
-        entry = next(
-            (entry for entry in directory if entry.name == choice.retailer), None
+        entry = (
+            next((entry for entry in directory if entry.name == choice.retailer), None)
+            if choice.asks_retailer
+            else None
         )
         if entry is None:
-            # No store Poppy can reach was named, so Poppy answers the user itself; it
-            # asks which store when the request needs one, instead of guessing.
+            # Poppy answers the user itself: the message asks nothing of a retailer,
+            # such as thanks, or names no store Poppy can reach. It asks which store
+            # when a request needs one, instead of guessing. The chat keeps its
+            # retailer for the next request.
             chat_facts: dict[str, object] = {"retailers": reachable}
+            if shopper.retailer_entry:
+                chat_facts["current_retailer"] = shopper.retailer_entry.name
             if choice.unreachable_store:
                 chat_facts["unreachable_store"] = choice.unreachable_store
             # The model sees the user's side of the chat and only its own last reply,

@@ -39,11 +39,10 @@ describe("AppsSdkChat", () => {
     expect(await screen.findByText("Hi! I can find apparel at Larkfield Supply Co.")).toBeVisible();
     expect(screen.queryByTestId("merchant-widget")).toBeNull();
 
-    // Picking a suggestion keeps what the user was typing.
-    type("Unsent idea");
-    fireEvent.click(screen.getByRole("button", { name: "I'm looking for jackets" }));
+    // Once the chat starts, the suggestions leave the room to the conversation.
+    expect(screen.queryByRole("button", { name: "I'm looking for jackets" })).toBeNull();
+    send("I'm looking for jackets");
     expect(await screen.findByText("Results for jackets")).toBeVisible();
-    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Unsent idea");
     const second = JSON.parse(fetchMock.mock.calls[1]![1].body as string);
     expect(second).toEqual({
       message: "I'm looking for jackets",
