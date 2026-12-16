@@ -262,6 +262,40 @@ async def test_route_keeps_only_retailers_the_user_named(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answer", "valid"), [(True, True), (False, True), ("the jeans", False)]
+)
+async def test_route_answers_an_open_offer_only_with_yes_or_no(
+    answer: object, valid: bool
+) -> None:
+    choice = {
+        "asks_retailer": True,
+        "retailer": "Larkfield Supply Co.",
+        "offer_accepted": answer,
+    }
+    route = AsyncMock(return_value=json.dumps(choice))
+    run = workflow(shopper_route=route)
+    request = json.dumps(
+        {
+            "role": "shopper_route",
+            "message": "Just the tee, please",
+            "history": [],
+            "facts": {
+                "retailers": ["Larkfield Supply Co."],
+                "current_retailer": "Larkfield Supply Co.",
+                "open_offer": "Khaki Chinos for $21.50 instead of $45.00",
+            },
+        }
+    )
+
+    if valid:
+        assert json.loads(await run(request))["offer_accepted"] is answer
+    else:
+        with pytest.raises(ValidationError, match="offer_accepted"):
+            await run(request)
+
+
+@pytest.mark.asyncio
 async def test_route_keeps_the_call_that_thanks_ask_nothing_of_the_retailer() -> None:
     # During a conversation with the retailer, a thank-you keeps the retailer but asks
     # it nothing, so the merchant demo has Poppy reply instead of re-sending a request.

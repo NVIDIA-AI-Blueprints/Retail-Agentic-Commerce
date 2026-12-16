@@ -85,6 +85,7 @@ routes.
 | `check_exchange` | `GET /oms/customers/{id}/orders`, `POST /returns/quotes`, `GET /returns/policy` | Window, final sale, prior requests, size, replacement stock; attaches an eligible quote as the proposal |
 | `check_refund` | `GET /oms/customers/{id}/orders`, `POST /returns/quotes`, `GET /returns/policy` | Window, final sale, prior requests, refund amount; attaches an eligible quote as the proposal |
 | `get_store_policy` | `GET /returns/policy` | Policy text from the returns service |
+| `offer_bundle` | `GET /pricing/bundles/{product_id}` | The item that pairs with the product the shopper chose, its bundle price, and a member's loyalty points; attaches the offer to the reply |
 | `hand_off_to_human` | `POST /support/cases` | Opens a case for a person to follow up |
 
 The agent's final message is the reply. Everything structured in the merchant's PAP
@@ -110,6 +111,36 @@ customer IDs, or other system details.
    had already started, a retry finishes them with the same keys even after the
    proposal expires. The OMS accepts a return or exchange only when it matches an
    eligible quote for that order line, and allows one per line.
+
+## Bundle offers
+
+When the shopper chooses a product in Poppy, Poppy tells the retailer and sends the
+product ID in the message's `data.chosen_product`. The merchant binds it to the agent's
+tools the way it binds the customer, and the agent calls `offer_bundle`:
+
+1. Pricing looks up the product's pairing, such as Classic Denim Jeans for the Classic
+   Tee. Pairings are a merchandising rule in `src/merchant/domain/checkout/bundles.py`.
+2. The paired item gets 30% off. A signed-in member also puts a fixed balance of 1,000
+   loyalty points ($10) toward it. The discount never takes the item below its margin
+   floor, and the demo balance never changes.
+3. The tool attaches the offer to the reply in code. The merchant checks that the
+   pairing matches the rule, then sends both product cards and the bundle terms to
+   Poppy, which shows an offer card: add both, or keep only the chosen product.
+4. The shopper answers with the card's buttons or in their own words. For a written
+   answer, Poppy's routing step reads the offer's summary and returns whether the
+   shopper takes both items or only the chosen product. Poppy sends that as
+   `data.offer_accepted`, the way an approval travels as structured data. The merchant
+   keeps the open offer on the conversation, so its code, not a model, takes the items
+   from the offer and sends them to Poppy, which opens checkout. The reply stage only
+   words the outcome.
+5. Checkout applies the same rule to any PAP checkout that holds a product and its
+   pairing, so the price the agent quoted is the price at checkout. Each item gets the
+   best of the promotion agent's discount, the member price, and the bundle price,
+   never more than one.
+
+The offer is a pricing rule, not a stored quote, so it doesn't expire and can't be
+negotiated. To negotiate, store each offer like a returns quote and have checkout
+redeem it by ID.
 
 ## Tracing
 

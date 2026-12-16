@@ -210,6 +210,35 @@ describe("CheckoutCard", () => {
     });
   });
 
+  describe("with items bought together", () => {
+    it("lists each item, counts them all, and fixes the quantity", () => {
+      const bundle = {
+        ...mockCheckout,
+        lineItems: [
+          ...mockCheckout.lineItems,
+          {
+            id: "li_2",
+            item: { id: "prod_5", name: "Classic Denim Jeans", imageUrl: undefined },
+            quantity: 1,
+            baseAmount: 5900,
+            discount: 2770,
+            subtotal: 3130,
+            tax: 0,
+            total: 3130,
+          },
+        ],
+        discount: 2770,
+      };
+      render(<CheckoutCard checkout={bundle} product={mockProduct} />);
+
+      expect(screen.getByText("Classic Denim Jeans")).toBeInTheDocument();
+      expect(screen.getByText("Items (2x)")).toBeInTheDocument();
+      expect(screen.getByText("$84.00")).toBeInTheDocument();
+      expect(screen.getByText("BUNDLE SAVINGS")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /quantity/i })).toBeNull();
+    });
+  });
+
   describe("shipping selection", () => {
     it("renders shipping Select component when fulfillment options exist", () => {
       render(<CheckoutCard checkout={mockCheckout} />);

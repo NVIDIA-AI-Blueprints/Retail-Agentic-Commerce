@@ -115,7 +115,8 @@ export function CheckoutCard({
   onApplyCoupon,
 }: CheckoutCardProps) {
   const [couponInput, setCouponInput] = useState("");
-  const lineItem = checkout.lineItems[0];
+  // Items bought together with the product, such as a bundle offer's pairing.
+  const [lineItem, ...addOns] = checkout.lineItems;
   const fulfillmentOptions = (checkout.fulfillmentOptions ?? []) as LegacyFulfillmentOption[];
   const selectedOption = fulfillmentOptions.find(
     (opt) => opt.id === checkout.selectedFulfillmentOptionId
@@ -126,7 +127,10 @@ export function CheckoutCard({
   // Note: lineItem.baseAmount is the TOTAL for the line (already multiplied by quantity)
   // For display, we need the per-unit price
   const unitPrice = product?.basePrice ?? (lineItem ? lineItem.baseAmount / lineItem.quantity : 0);
-  const itemsTotal = lineItem?.baseAmount ?? unitPrice * quantity;
+  const itemsTotal = lineItem
+    ? checkout.lineItems.reduce((sum, line) => sum + line.baseAmount, 0)
+    : unitPrice * quantity;
+  const itemCount = addOns.reduce((sum, line) => sum + line.quantity, quantity);
   // lineItem.discount is also already the total discount for the line item
   const discount = checkout.discount > 0 ? checkout.discount : (lineItem?.discount ?? 0);
   const subtotal = checkout.subtotal;
@@ -239,29 +243,52 @@ export function CheckoutCard({
                 {formatCurrency(unitPrice * quantity)}
               </Text>
             </Stack>
-            <Flex align="center" gap="2">
-              <Button
-                kind="tertiary"
-                size="tiny"
-                aria-label="Decrease quantity"
-                onClick={handleDecrement}
-                disabled={quantity <= 1 || isProcessing}
-              >
-                -
-              </Button>
-              <Text kind="label/regular/md">{quantity}</Text>
-              <Button
-                kind="tertiary"
-                size="tiny"
-                aria-label="Increase quantity"
-                onClick={handleIncrement}
-                disabled={quantity >= 10 || isProcessing}
-              >
-                +
-              </Button>
-            </Flex>
+            {addOns.length === 0 && (
+              <Flex align="center" gap="2">
+                <Button
+                  kind="tertiary"
+                  size="tiny"
+                  aria-label="Decrease quantity"
+                  onClick={handleDecrement}
+                  disabled={quantity <= 1 || isProcessing}
+                >
+                  -
+                </Button>
+                <Text kind="label/regular/md">{quantity}</Text>
+                <Button
+                  kind="tertiary"
+                  size="tiny"
+                  aria-label="Increase quantity"
+                  onClick={handleIncrement}
+                  disabled={quantity >= 10 || isProcessing}
+                >
+                  +
+                </Button>
+              </Flex>
+            )}
           </Flex>
         )}
+        {addOns.map((line) => (
+          <Flex key={line.id} gap="3" align="start">
+            <div className="relative w-16 h-16 rounded overflow-hidden flex-shrink-0">
+              <Image
+                src={getProductImage(line.item.id)}
+                alt={line.item.name ?? "Product"}
+                fill
+                sizes="64px"
+                className="object-cover"
+              />
+            </div>
+            <Stack gap="0.5" className="flex-1 min-w-0">
+              <Text kind="label/bold/md" className="text-primary">
+                {line.item.name ?? "Product"}
+              </Text>
+              <Text kind="label/semibold/md" className="text-primary">
+                {formatCurrency(line.baseAmount)}
+              </Text>
+            </Stack>
+          </Flex>
+        ))}
 
         <Divider />
 
@@ -334,7 +361,7 @@ export function CheckoutCard({
             <Stack gap="1">
               {appliedDiscounts.map((applied) => (
                 <Text key={applied.id} kind="body/regular/sm" className="text-secondary">
-                  {applied.automatic ? "Auto offer" : `Code ${applied.code}`}: -
+                  {applied.automatic ? applied.coupon.name : `Code ${applied.code}`}: -
                   {formatCurrency(applied.amount)}
                 </Text>
               ))}
@@ -379,7 +406,7 @@ export function CheckoutCard({
           {/* Items base amount */}
           <Flex justify="between">
             <Text kind="body/regular/sm" className="text-secondary">
-              Items ({quantity}x)
+              Items ({itemCount}x)
             </Text>
             <Text kind="body/regular/sm" className="text-secondary">
               {formatCurrency(itemsTotal)}
@@ -394,7 +421,11 @@ export function CheckoutCard({
             >
               <Flex align="center" gap="1">
                 <span className="text-brand text-xs font-semibold">
-                  {product?.memberPrice !== undefined ? "MEMBER SAVINGS" : "SAVINGS"}
+                  {addOns.length > 0
+                    ? "BUNDLE SAVINGS"
+                    : product?.memberPrice !== undefined
+                      ? "MEMBER SAVINGS"
+                      : "SAVINGS"}
                 </span>
               </Flex>
               <Text kind="label/semibold/sm" className="text-brand">

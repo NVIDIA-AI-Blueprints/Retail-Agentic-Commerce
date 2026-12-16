@@ -36,6 +36,7 @@ from sqlmodel import Session, col, select
 from src.merchant.config import get_settings
 from src.merchant.db.database import get_session
 from src.merchant.db.models import Product
+from src.merchant.domain.checkout.bundles import PAIRINGS, bundle_terms
 from src.merchant.domain.checkout.calculations import member_price
 from src.merchant.protocols.poppy.auth import (
     MEMBER_SCOPE,
@@ -322,6 +323,7 @@ class AgentTurn(BaseModel):
     retrieval_mode: Literal["semantic", "catalog_text"] | None = None
     max_price: int | None = None
     proposal: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,256}$")
+    bundle: str | None = None
     sign_in: Literal["orders", "member"] | None = None
     case_id: str | None = None
     steps: list[AgentStep] = Field(default_factory=list[AgentStep])
@@ -431,6 +433,32 @@ def products_for(
     return cards[:5]
 
 
+class BundleOffer(BaseModel):
+    """The item that pairs with the shopper's choice, priced by the bundle rule."""
+
+    product_id: str
+    paired_id: str
+    bundle_price: int
+    discount_percent: int
+    loyalty_points: int
+    # The terms in words, built in code, for the agents to read.
+    summary: str
+
+
+def bundle_offer(item: Product, pair: Product, member: bool) -> BundleOffer:
+    terms = bundle_terms(pair, member)
+    savings = f"{terms['discount_percent']}% off"
+    if points := terms["loyalty_points"]:
+        savings += f", with {points:,} of your loyalty points applied"
+    return BundleOffer(
+        product_id=item.id,
+        paired_id=pair.id,
+        **terms,
+        summary=f"{pair.name} for ${terms['bundle_price'] / 100:.2f} instead of "
+        f"${pair.base_price / 100:.2f} when bought with the {item.name} ({savings})",
+    )
+
+
 class AgentAuthor(BaseModel):
     type: str
 
@@ -445,6 +473,9 @@ class MessageExtensions(BaseModel):
 
 class MessageData(BaseModel):
     resume_order_request: bool = False
+    chosen_product: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    # The shopper's answer to the open bundle offer: true adds the offered item.
+    offer_accepted: bool | None = None
 
 
 class PoppyMessage(BaseModel):
@@ -494,6 +525,8 @@ class Conversation:
     history: list[HistoryItem] = field(default_factory=list[HistoryItem])
     events: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
     operation: OrderOperation | None = None
+    # The bundle offer waiting for the shopper's answer.
+    bundle: BundleOffer | None = None
     # Recorded changes by (operation, revision), so a retried approval gets the same answer.
     changes: dict[tuple[str, str], OrderChange] = field(
         default_factory=dict[tuple[str, str], OrderChange]
@@ -552,6 +585,9 @@ class TurnResult:
     order_change: OrderChange | None = None
     order_access: bool = False
     steps: list[str] = field(default_factory=list[str])
+    bundle: BundleOffer | None = None
+    # Products the shopper decided to buy, for Poppy to open checkout with.
+    checkout: list[str] = field(default_factory=list[str])
 
 
 _SIGN_IN_SCOPES = {"orders": ORDER_SCOPE, "member": MEMBER_SCOPE}
@@ -565,6 +601,7 @@ async def _agent_turn(
     identity: ClientSession,
     text: str,
     history: list[HistoryItem],
+    chosen: str | None,
 ) -> TurnResult:
     """Let the merchant agent handle a message, then act only on what its tools found."""
     member = identity.account is not None and MEMBER_SCOPE in identity.scopes
@@ -578,6 +615,7 @@ async def _agent_turn(
             # Tools are bound to this customer; the model never sees the ID.
             "customer_id": identity.owner if orders else None,
             "access": {"orders": orders, "member": member},
+            "chosen_product": chosen,
         },
     )
     turn = AgentTurn.model_validate_json(output)
@@ -607,7 +645,37 @@ async def _agent_turn(
             raise HTTPException(502, "The merchant agent proposed an unknown quote")
         result.operation, result.order_access = operation, True
         current.operation = operation
+    if turn.bundle:
+        item = db.get(Product, chosen) if chosen else None
+        pair = db.get(Product, turn.bundle)
+        if not item or PAIRINGS.get(item.id) != turn.bundle or pair is None:
+            raise HTTPException(502, "The merchant agent offered an unknown bundle")
+        result.cards = products_for(db, [item.id, pair.id], member)
+        result.bundle = current.bundle = bundle_offer(item, pair, member)
     return result
+
+
+def _offer_turn(
+    db: Session,
+    current: Conversation,
+    identity: ClientSession,
+    accepted: bool,
+) -> TurnResult:
+    """Hand Poppy the items of the offer the shopper answered; no model decides them."""
+    offer = current.bundle
+    if offer is None:
+        return TurnResult("purchase", "offer_closed")
+    items = [offer.product_id, offer.paired_id] if accepted else [offer.product_id]
+    member = identity.account is not None and MEMBER_SCOPE in identity.scopes
+    cards = products_for(db, items, member)
+    current.bundle = None
+    return TurnResult(
+        "purchase",
+        "checkout_ready",
+        details={"items": [card.name for card in cards]},
+        cards=cards,
+        checkout=items,
+    )
 
 
 async def _approval_turn(
@@ -721,6 +789,10 @@ def _record_turn(
     }
     if result.order_change:
         data["order_change"] = result.order_change.model_dump(exclude_none=True)
+    if result.bundle:
+        data["bundle"] = result.bundle.model_dump()
+    if result.checkout:
+        data["checkout"] = result.checkout
     company_message: dict[str, object] = {
         "id": secrets.token_urlsafe(18),
         "role": "company",
@@ -843,22 +915,33 @@ async def message(
                     id=body.id, request=text, started_at=datetime.now(UTC)
                 )
                 observer.publish(exchange)
+            data = body.message.data or MessageData()
             async with backoffice(request.app) as client:
                 if approval:
                     result = await _approval_turn(client, current, identity, approval)
-                    if exchange and observer:
-                        exchange = exchange.model_copy(update={"status": "composing"})
-                        observer.publish(exchange)
-                    result.reply = await _compose_reply(text, history, result)
+                elif data.offer_accepted is not None:
+                    result = _offer_turn(db, current, identity, data.offer_accepted)
                 else:
                     # A resume after sign-in is an ordinary turn: the agent finds the
                     # request in the history and can now look up the order.
                     result = await _agent_turn(
-                        db, client, current, identity, text, history
+                        db,
+                        client,
+                        current,
+                        identity,
+                        text,
+                        history,
+                        data.chosen_product,
                     )
                     if result.operation and not operations:
                         requests.take(dedup_key)
                         return _extension_required()
+                if approval or data.offer_accepted is not None:
+                    # Code decided this turn's outcome; the reply stage words it.
+                    if exchange and observer:
+                        exchange = exchange.model_copy(update={"status": "composing"})
+                        observer.publish(exchange)
+                    result.reply = await _compose_reply(text, history, result)
             _record_turn(current, body, result)
             if identity.account:
                 current.account = identity.account

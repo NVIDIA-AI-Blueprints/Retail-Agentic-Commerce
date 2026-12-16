@@ -139,6 +139,18 @@ class FakeSystems:
             return httpx.Response(
                 200, json={"prices": [p for p in PRICES if p["product_id"] in wanted]}
             )
+        if path.startswith("/pricing/bundles/"):
+            member = request.url.params["member"] == "true"
+            pairing = {
+                "product_id": "prod_5",
+                "name": "Classic Denim Jeans",
+                "list_price": 5900,
+                "bundle_price": 3130 if member else 4130,
+                "discount_percent": 30,
+                "loyalty_points": 1000 if member else 0,
+            }
+            found = pairing if path.endswith("/prod_1") else None
+            return httpx.Response(200, json={"pairing": found})
         return httpx.Response(404)
 
 
@@ -151,6 +163,7 @@ async def run_turn(
     max_iterations: int = 5,
     systems: FakeSystems | None = None,
     message: str = "Exchange my vneck tee for medium",
+    chosen: str | None = None,
 ) -> tuple[dict[str, Any], FakeSystems, ScriptedModel]:
     systems = systems or FakeSystems()
     model = ScriptedModel(turns=turns)
@@ -170,6 +183,7 @@ async def run_turn(
             "retailer": "Larkfield Supply Co.",
             "customer_id": customer,
             "access": {"orders": customer is not None, "member": member},
+            "chosen_product": chosen,
         }
         output = await agent(message, [], facts)
     return json.loads(output), systems, model
@@ -458,3 +472,38 @@ async def test_no_support_case_opens_unless_the_shopper_wants_a_person() -> None
 
     assert "case_id" not in turn
     assert not [path for _, path, _ in systems.requests if "support" in path]
+
+
+@pytest.mark.asyncio
+async def test_a_chosen_product_gets_its_pairing_at_the_bundle_price() -> None:
+    turn, systems, model = await run_turn(
+        [call("get_offers"), call("offer_bundle", "2"), answer("Pair it with jeans.")],
+        member=True,
+        chosen="prod_1",
+        message="The user would like to buy the Classic Tee.",
+    )
+
+    assert turn["bundle"] == "prod_5"
+    assert turn["intent"] == "purchase"
+    assert turn["situation"] == "bundle_offered"
+    offer = json.loads(tool_results(model)[-1])
+    assert offer["offer"] == (
+        "Classic Denim Jeans for $31.30 instead of $59.00 when bought with the "
+        "chosen product (30% off, with 1,000 of your loyalty points applied)"
+    )
+    assert systems.requests[-1][1] == "/backoffice/pricing/bundles/prod_1"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("chosen", [None, "prod_9"])
+async def test_no_bundle_without_a_chosen_product_that_has_a_pairing(
+    chosen: str | None,
+) -> None:
+    turn, _, model = await run_turn(
+        [call("offer_bundle"), answer("Your choice is ready to buy.")],
+        chosen=chosen,
+    )
+
+    assert "bundle" not in turn
+    (offer,) = map(json.loads, tool_results(model))
+    assert offer["offered"] is False

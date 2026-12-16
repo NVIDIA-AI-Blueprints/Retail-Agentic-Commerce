@@ -21,6 +21,8 @@ function getProductImage(productId: string | undefined): string {
 type ConfirmationCardProps = Readonly<{
   product: Product;
   quantity: number;
+  /** Items bought together with the product, such as a bundle offer's pairing. */
+  addOns?: ReadonlyArray<{ id: string; name: string; amount: number }>;
   subtotal: number;
   discount?: number;
   tax?: number;
@@ -37,6 +39,7 @@ type ConfirmationCardProps = Readonly<{
 export function ConfirmationCard({
   product,
   quantity,
+  addOns = [],
   subtotal,
   discount = 0,
   tax = 0,
@@ -89,9 +92,11 @@ export function ConfirmationCard({
               <Text kind="label/bold/md" className="text-primary">
                 {product.name}
               </Text>
-              <Text kind="body/regular/sm" className="text-secondary">
-                {product.variant} - {product.size}
-              </Text>
+              {product.variant && product.size && (
+                <Text kind="body/regular/sm" className="text-secondary">
+                  {product.variant} - {product.size}
+                </Text>
+              )}
               <Text kind="body/regular/sm" className="text-secondary">
                 Qty: {quantity}
               </Text>
@@ -100,6 +105,25 @@ export function ConfirmationCard({
               {formatCurrency(product.basePrice * quantity)}
             </Text>
           </Flex>
+          {addOns.map((item) => (
+            <Flex key={item.id} gap="3" align="start">
+              <div className="relative w-16 h-16 rounded overflow-hidden flex-shrink-0">
+                <Image
+                  src={getProductImage(item.id)}
+                  alt={item.name}
+                  fill
+                  sizes="64px"
+                  className="object-cover"
+                />
+              </div>
+              <Text kind="label/bold/md" className="flex-1 min-w-0 text-primary">
+                {item.name}
+              </Text>
+              <Text kind="label/semibold/md" className="text-primary">
+                {formatCurrency(item.amount)}
+              </Text>
+            </Flex>
+          ))}
         </Stack>
 
         <Divider />

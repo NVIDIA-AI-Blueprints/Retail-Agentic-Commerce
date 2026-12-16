@@ -1545,9 +1545,12 @@ body {
   gap: 10px;
 }
 
-/* Checkout opens as a sheet inside the app. */
+/* Checkout opens as a sheet inside the app. The auto margin keeps a short sheet at the
+   bottom; a sheet taller than the screen starts at the top and scrolls, where
+   flex-end alignment would push its top out of reach. */
 .phone-app .panel-modal-overlay {
-  align-items: flex-end;
+  align-items: flex-start;
+  padding-top: 48px;
   overflow-y: auto;
   border-radius: 0;
 }
@@ -1555,7 +1558,7 @@ body {
 .phone-app .panel-modal-content {
   width: 100%;
   max-width: none;
-  margin: 48px 0 0;
+  margin: auto 0 0;
 }
 
 /* Sheet content shrinks to the screen; long labels end in an ellipsis. */

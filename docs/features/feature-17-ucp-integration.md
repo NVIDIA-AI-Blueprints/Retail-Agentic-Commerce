@@ -666,6 +666,10 @@ In this demo, Poppy's protocol client runs inside the merchant process (`src/mer
 
 The merchant's OAuth server keeps sign-in state (authorization codes and tokens) in memory, so the demo runs as a single merchant process, and a restart signs the shopper out. Run the UI at `http://localhost:3000` and the merchant at `http://localhost:8000`. For a Docker Compose deployment opened from another host, set `POPPY_PUBLIC_ORIGIN_DOCKER` to the public origin (see [Docker Deployment](../../deploy/docker-deployment.md)).
 
+### Bundle offers
+
+Try “Find a lightweight tee under $35 at Larkfield Supply Co. and check my member price”, sign in, and tap **Buy** on a tee. Poppy tells the retailer which tee the shopper chose, and the merchant agent offers the item it pairs with at a bundle price: 30% off, plus the member's loyalty points. Poppy shows the offer with the two items. **Add both** opens one UCP checkout with both line items, priced by the same rule the agent quoted; the shopper can also keep only the tee. Answering in the chat, such as “just the tee, please”, does the same: Poppy reads the answer and sends it to the merchant as structured data, and the merchant sends back the items to check out. See [Feature 18](./feature-18-merchant-agent.md#bundle-offers).
+
 ### Returns and exchanges
 
 Try “Exchange my V-Neck Tee from Larkfield Supply Co. for a medium”. After sign-in, the agent finds the order, asks the returns service for a quote, and attaches it as a [PAP Operations v3 proposal](https://personalagentprotocol.org/docs/1.0/extensions/operations) with the terms and expiration. The shopper approves the exact revision in Poppy. Only then does the merchant (`src/merchant/protocols/poppy/order_service.py`, not the agent) reserve the replacement and record the exchange, or record the return and issue the refund, with idempotency keys, so retrying an approval changes nothing twice. Each order line accepts one return or exchange. The fixture orders also include a final-sale item and an order outside the 30-day window, to show refusals. Refunds and shipments are simulated.

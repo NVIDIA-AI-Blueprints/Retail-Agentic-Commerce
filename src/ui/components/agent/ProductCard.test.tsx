@@ -25,6 +25,17 @@ describe("ProductCard", () => {
     size: "Large",
   };
 
+  it("marks the product the shopper picked", () => {
+    const { rerender } = render(<ProductCard product={mockProduct} />);
+    expect(screen.getByRole("button", { pressed: false })).toBeInTheDocument();
+    expect(screen.queryByText("Selected")).toBeNull();
+
+    rerender(<ProductCard product={mockProduct} selected />);
+
+    expect(screen.getByRole("button", { pressed: true })).toBeInTheDocument();
+    expect(screen.getByText("Selected")).toBeVisible();
+  });
+
   it("renders product name", () => {
     render(<ProductCard product={mockProduct} />);
     expect(screen.getByText("Classic Tee")).toBeInTheDocument();

@@ -136,6 +136,18 @@ describe("ConfirmationCard", () => {
     expect(subtotals.length).toBeGreaterThanOrEqual(1);
   });
 
+  it("lists items bought together with the product", () => {
+    render(
+      <ConfirmationCard
+        {...defaultProps}
+        addOns={[{ id: "prod_5", name: "Classic Denim Jeans", amount: 5900 }]}
+      />
+    );
+
+    expect(screen.getByText("Classic Denim Jeans")).toBeInTheDocument();
+    expect(screen.getByText("$59.00")).toBeInTheDocument();
+  });
+
   it("renders Order Details section", () => {
     render(<ConfirmationCard {...defaultProps} />);
 

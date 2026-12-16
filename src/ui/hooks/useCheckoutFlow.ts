@@ -162,16 +162,28 @@ export interface AgentActivityLogger {
 }
 
 /**
+ * The promotion agent's own discount. A member or bundle price can beat it, so the
+ * line's discount isn't always the agent's.
+ */
+function promotionDiscount(lineItem: LineItem, action: string): number {
+  const percent = Number(/^DISCOUNT_(\d+)_PCT$/.exec(action)?.[1] ?? 0);
+  const quantity = Math.max(lineItem.item.quantity, 1);
+  return Math.floor((lineItem.base_amount / quantity) * (percent / 100)) * quantity;
+}
+
+/**
  * Extract promotion data from line items and log agent activity
  */
 function logPromotionAgentActivity(
   lineItems: LineItem[],
-  product: ProductType | null,
+  products: ProductType[],
   agentLogger?: AgentActivityLogger
 ): void {
-  if (!agentLogger || !product) return;
+  if (!agentLogger) return;
 
   for (const lineItem of lineItems) {
+    const product = products.find((item) => item.id === lineItem.item.id);
+    if (!product) continue;
     // Build input signals from product data
     const signals = lineItem.promotion?.signals;
     const inputSignals: PromotionInputSignals = {
@@ -195,7 +207,7 @@ function logPromotionAgentActivity(
     if (lineItem.promotion) {
       const decision: PromotionDecision = {
         action: lineItem.promotion.action,
-        discountAmount: lineItem.discount,
+        discountAmount: promotionDiscount(lineItem, lineItem.promotion.action),
         reasonCodes: lineItem.promotion.reason_codes,
         reasoning: lineItem.promotion.reasoning,
       };
@@ -484,11 +496,13 @@ export function useCheckoutFlow(
   agentLoggerRef.current = agentLogger;
 
   /**
-   * Select a product and create a checkout session
+   * Select a product, with any add-ons bought together, and create a checkout session
    */
   const selectProduct = useCallback(
-    async (product: Product) => {
+    async (product: Product, addOns: Product[] = []) => {
       dispatch({ type: "SELECT_PRODUCT", product });
+      const basket = [product, ...addOns];
+      const names = basket.map((item) => item.name).join(" + ");
 
       const eventId = loggerRef.current?.logEvent(
         "session_create",
@@ -497,14 +511,14 @@ export function useCheckoutFlow(
           ? getUCPLogEndpoint("create_checkout", ucpEndpoint)
           : "/checkout_sessions",
         protocol === "ucp"
-          ? `message/send:create_checkout (${product.name})`
-          : `Create session for ${product.name}`,
+          ? `message/send:create_checkout (${names})`
+          : `Create session for ${names}`,
         protocol
       );
 
       try {
         const request: CreateCheckoutRequest = {
-          items: [{ id: product.id, quantity: 1 }],
+          items: basket.map((item) => ({ id: item.id, quantity: 1 })),
           buyer: DEFAULT_BUYER,
           fulfillment_address: DEFAULT_FULFILLMENT_ADDRESS,
         };
@@ -520,7 +534,7 @@ export function useCheckoutFlow(
         }
 
         // Every checkout, Poppy's included, carries the promotion agent's decision.
-        logPromotionAgentActivity(session.line_items, product, agentLoggerRef.current);
+        logPromotionAgentActivity(session.line_items, basket, agentLoggerRef.current);
 
         dispatch({ type: "SESSION_CREATED", session });
 

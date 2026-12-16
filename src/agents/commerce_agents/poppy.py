@@ -87,6 +87,8 @@ class RetailerChoice(BaseModel):
     mentioned_as: Annotated[MessageText, Field(max_length=150)] | None = None
     # A store the user named that Poppy can't reach; it rules out any choice.
     unreachable_store: Annotated[MessageText, Field(max_length=150)] | None = None
+    # Whether the user takes the retailer's open bundle offer, passed on as data.
+    offer_accepted: bool | None = None
 
 
 class ShopperRequest(BaseModel):

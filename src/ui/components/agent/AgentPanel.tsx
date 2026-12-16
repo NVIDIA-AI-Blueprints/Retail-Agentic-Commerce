@@ -446,8 +446,8 @@ export function AgentPanel({
 
   // Handle product selection - opens modal
   const handleSelectProduct = useCallback(
-    (product: Product) => {
-      selectProduct(product);
+    (product: Product, addOns?: Product[]) => {
+      selectProduct(product, addOns);
       setIsModalOpen(true);
     },
     [selectProduct]
@@ -763,6 +763,11 @@ export function AgentPanel({
               <ConfirmationCard
                 product={context.selectedProduct}
                 quantity={context.quantity}
+                addOns={context.session.line_items.slice(1).map((line) => ({
+                  id: line.item.id,
+                  name: line.name ?? "Product",
+                  amount: line.base_amount,
+                }))}
                 subtotal={subtotal}
                 discount={sessionTotals.find((t) => t.type === "items_discount")?.amount ?? 0}
                 tax={sessionTotals.find((t) => t.type === "tax")?.amount ?? 0}

@@ -42,6 +42,7 @@ from sqlmodel import Session
 
 from src.merchant.api.dependencies import verify_api_key
 from src.merchant.db.database import get_session
+from src.merchant.db.models import Product
 from src.merchant.protocols.poppy.auth import (
     ASSERTION_TYPE,
     MEMBER_SCOPE,
@@ -57,6 +58,7 @@ from src.merchant.protocols.poppy.routes import (
     AUTHORIZE_PATH,
     CONSENT_COOKIE,
     CONVERSATIONS_PATH,
+    BundleOffer,
     DemoTurnObserver,
     HistoryItem,
     MerchantExchange,
@@ -82,6 +84,7 @@ class RetailerChoice(BaseModel):
     retailer: str | None = Field(default=None, min_length=1, max_length=150)
     mentioned_as: str | None = Field(default=None, max_length=150)
     unreachable_store: str | None = Field(default=None, max_length=150)
+    offer_accepted: bool | None = None
 
 
 class ShopperDecision(BaseModel):
@@ -148,6 +151,7 @@ _INTENT_LABELS = {
     "question": "Store question",
     "support": "Support request",
     "order_service": "Order approval",
+    "purchase": "Product chosen",
 }
 # Situation the merchant decided -> (headline, status shown in the timeline)
 _SITUATIONS: dict[str, tuple[str, StepStatus]] = {
@@ -158,6 +162,8 @@ _SITUATIONS: dict[str, tuple[str, StepStatus]] = {
     "not_eligible": ("Not eligible under the return policy", "declined"),
     "handoff_requested": ("Support case opened", "waiting"),
     "proposal_ready": ("Terms proposed, awaiting approval", "waiting"),
+    "bundle_offered": ("Bundle offered", "done"),
+    "checkout_ready": ("Checkout handed to Poppy", "done"),
     "change_recorded": ("Approval verified, change recorded", "done"),
     "approval_not_from_user": ("Approval refused: shopper must approve", "declined"),
     "approval_stale": ("Approval no longer valid", "declined"),
@@ -179,6 +185,8 @@ class DemoShopper:
     operation: OrderOperation | None = None
     operation_reply: str | None = None
     approval: ApprovalAttempt | None = None
+    # The retailer's bundle offer the user hasn't answered.
+    offer: BundleOffer | None = None
     # The retailer the user chose for this chat, and what its poppy.json said.
     retailer_entry: DirectoryEntry | None = None
     retailer: Retailer | None = None
@@ -824,15 +832,16 @@ async def _activity_stream(key: str) -> AsyncIterator[str]:
         shopper.activity_subscribers.discard(subscriber)
 
 
+def _accepts(request: Request, media_type: str) -> bool:
+    accepted = request.headers.get("Accept", "").split(",")
+    return any(value.partition(";")[0].strip() == media_type for value in accepted)
+
+
 @router.get("/activity", response_model=None)
 async def activity(request: Request) -> Response:
     key = request.cookies.get(SHOPPER_COOKIE, "")
     headers = {"Cache-Control": "no-store", "Vary": "Accept"}
-    accepted_types = request.headers.get("Accept", "").split(",")
-    if any(
-        value.partition(";")[0].strip() == "text/event-stream"
-        for value in accepted_types
-    ):
+    if _accepts(request, "text/event-stream"):
         return StreamingResponse(
             _activity_stream(key),
             media_type="text/event-stream",
@@ -873,6 +882,8 @@ class ReplyData(BaseModel):
     situation: str | None = None
     retrieval_mode: str | None = None
     order_change: dict[str, object] | None = None
+    bundle: BundleOffer | None = None
+    checkout: list[str] = Field(default_factory=list[str])
 
 
 class CompanyMessage(BaseModel):
@@ -924,7 +935,9 @@ class ApprovalAttempt:
     reply: TurnReply | None = None
 
 
-async def _present(shopper: DemoShopper, said: str, turn: TurnReply) -> TurnReply:
+async def _present(
+    shopper: DemoShopper, said: str, turn: TurnReply, chosen: str | None = None
+) -> TurnReply:
     """Have Poppy interpret the retailer's reply for the user in its own words."""
     retailer = shopper.retailer
     assert retailer is not None
@@ -946,6 +959,12 @@ async def _present(shopper: DemoShopper, said: str, turn: TurnReply) -> TurnRepl
         }
     if turn.order_change:
         facts["order_change"] = money_facts(turn.order_change)
+    if chosen:
+        facts["chosen_product"] = chosen
+    if turn.checkout:
+        facts["checkout"] = [card.name for card in turn.products]
+    if turn.bundle:
+        facts["bundle"] = turn.bundle.summary
     presented = await _ask_poppy(
         PoppyReply, "shopper_present", said, shopper.history, facts
     )
@@ -1103,6 +1122,8 @@ async def _send_message(
     shopper.products = [card.id for card in reply.data.products]
     shopper.sign_in_scope = sign_in_scope
     shopper.operation = reply.operation
+    if reply.data.bundle or reply.data.checkout:
+        shopper.offer = reply.data.bundle
     shopper.operation_reply = None
     shopper.last_request = text
     shopper.resume_failed = False
@@ -1114,6 +1135,8 @@ async def _send_message(
         situation=reply.data.situation,
         retrieval_mode=reply.data.retrieval_mode,
         order_change=reply.data.order_change,
+        bundle=reply.data.bundle,
+        checkout=reply.data.checkout,
         reply=reply.text,
         merchant_reply=reply.text,
         merchant_name=shopper.retailer.name if shopper.retailer else None,
@@ -1124,17 +1147,21 @@ async def _send_message(
     )
 
 
-@router.post("/turn")
-async def turn(body: Turn, request: Request) -> JSONResponse:
-    key, shopper = _shopper(request)
+async def _turn_steps(
+    shopper: DemoShopper, request: Request, message: str
+) -> AsyncIterator[dict[str, object]]:
+    """Handle one user message. When Poppy writes to a retailer, its note to the user
+    comes first, so the user sees it while the retailer works; the reply comes last."""
     async with shopper.lock, _merchant(request, shopper) as merchant:
         directory = _directory()
         reachable = [entry.name for entry in directory]
         route_facts: dict[str, object] = {"retailers": reachable}
         if shopper.retailer_entry:
             route_facts["current_retailer"] = shopper.retailer_entry.name
+        if shopper.offer:
+            route_facts["open_offer"] = shopper.offer.summary
         choice = await _ask_poppy(
-            RetailerChoice, "shopper_route", body.message, shopper.history, route_facts
+            RetailerChoice, "shopper_route", message, shopper.history, route_facts
         )
         entry = (
             next((entry for entry in directory if entry.name == choice.retailer), None)
@@ -1166,7 +1193,7 @@ async def turn(body: Turn, request: Request) -> JSONResponse:
             chat = await _ask_poppy(
                 PoppyReply,
                 "shopper_chat",
-                body.message,
+                message,
                 [item for item in shopper.history if item.role == "user"],
                 chat_facts,
             )
@@ -1187,29 +1214,98 @@ async def turn(body: Turn, request: Request) -> JSONResponse:
                 raise HTTPException(
                     502, "The retailer could not be discovered"
                 ) from exc
-            decision = await _ask_poppy(
-                ShopperDecision,
-                "shopper",
-                body.message,
-                shopper.history,
-                {"retailer": entry.name},
-            )
-            sent = await _send_message(
-                merchant,
-                shopper,
-                await _active_token(merchant, shopper),
-                decision.message,
-            )
-            reply = await _present(shopper, body.message, sent)
-            reply.ack = decision.ack
+            access = await _active_token(merchant, shopper)
+            if choice.offer_accepted is not None and shopper.offer:
+                # The answer to the retailer's offer travels as data, so the merchant's
+                # code, not a model, decides what goes to checkout.
+                facts: dict[str, object] = {
+                    "event": "offer_answer",
+                    "offer": shopper.offer.summary,
+                    "accepted": choice.offer_accepted,
+                }
+                text = await _notify(shopper, message, facts)
+                data: dict[str, object] = {"offer_accepted": choice.offer_accepted}
+                sent = await _send_message(merchant, shopper, access, text, data=data)
+                reply = await _present(shopper, message, sent)
+            else:
+                decision = await _ask_poppy(
+                    ShopperDecision,
+                    "shopper",
+                    message,
+                    shopper.history,
+                    {"retailer": entry.name},
+                )
+                yield {"ack": decision.ack}
+                sent = await _send_message(merchant, shopper, access, decision.message)
+                reply = await _present(shopper, message, sent)
+                reply.ack = decision.ack
         names = ", ".join(card.name for card in reply.products)
         shopper.remember(
-            HistoryItem(role="user", text=body.message),
+            HistoryItem(role="user", text=message),
             HistoryItem(role="assistant", text=f"{reply.reply} {names}".strip()),
         )
-    response = _no_store(reply.model_dump(mode="json"))
+    yield reply.model_dump(mode="json")
+
+
+async def _json_lines(steps: AsyncIterator[dict[str, object]]) -> AsyncIterator[str]:
+    """Each step as a line of JSON. The status code is sent before the first line, so a
+    later failure becomes an error line."""
+    try:
+        async for step in steps:
+            yield json.dumps(step) + "\n"
+    except HTTPException as exc:
+        yield json.dumps({"error": exc.detail, "status": exc.status_code}) + "\n"
+
+
+@router.post("/turn", response_model=None)
+async def turn(body: Turn, request: Request) -> Response:
+    key, shopper = _shopper(request)
+    steps = _turn_steps(shopper, request, body.message)
+    if _accepts(request, "application/x-ndjson"):
+        response: Response = StreamingResponse(
+            _json_lines(steps),
+            media_type="application/x-ndjson",
+            headers={"Cache-Control": "no-store", "Vary": "Accept"},
+        )
+    else:
+        response = _no_store([step async for step in steps][-1])
     _cookie(response, request, key)
     return response
+
+
+class ProductChoice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    product_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+
+
+@router.post("/choose")
+async def choose(
+    body: ProductChoice,
+    request: Request,
+    db: Annotated[Session, Depends(get_session)],
+) -> JSONResponse:
+    """Tell the retailer which product the user chose, so it can offer a bundle."""
+    shopper = shoppers.get(request.cookies.get(SHOPPER_COOKIE, ""))
+    if not shopper:
+        raise HTTPException(401, "Start a Poppy shopping session first")
+    async with shopper.lock, _merchant(request, shopper) as merchant:
+        product = db.get(Product, body.product_id)
+        if product is None or product.id not in shopper.products:
+            raise HTTPException(409, "Choose a product the retailer showed")
+        text = await _notify(
+            shopper, product.name, {"event": "chose_product", "product": product.name}
+        )
+        sent = await _send_message(
+            merchant,
+            shopper,
+            await _active_token(merchant, shopper),
+            text,
+            data={"chosen_product": product.id},
+        )
+        reply = await _present(shopper, text, sent, product.name)
+        shopper.remember(HistoryItem(role="assistant", text=reply.reply))
+    return _no_store(reply.model_dump(mode="json"))
 
 
 @router.post("/approval")
@@ -1315,6 +1411,10 @@ async def _check_ucp_discovery(merchant: httpx.AsyncClient) -> None:
         raise HTTPException(502, "The retailer did not advertise UCP checkout")
 
 
+def _dollars(cents: int) -> str:
+    return f"${cents / 100:.2f}"
+
+
 def _clip(text: str, limit: int = 140) -> str:
     text = " ".join(text.split())
     return text if len(text) <= limit else f"{text[: limit - 1]}…"
@@ -1364,6 +1464,15 @@ def _record_conversation_step(
     if reply.operation:
         kind, headline, status = "proposal", _SITUATIONS["proposal_ready"][0], "waiting"
         detail = reply.operation.summary
+    if data.checkout:
+        detail = ", ".join(card.name for card in data.products)
+    if data.bundle:
+        names = {card.id: card.name for card in data.products}
+        detail = (
+            f"{names.get(data.bundle.paired_id)} at "
+            f"{_dollars(data.bundle.bundle_price)} with the "
+            f"{names.get(data.bundle.product_id)}"
+        )
     if data.order_change:
         kind, status = "order_change", "done"
         detail = _change_detail(data.order_change)

@@ -178,6 +178,29 @@ describe("Poppy gateway", () => {
     expect((await reader.read()).done).toBe(true);
   });
 
+  it("streams a turn's JSON lines when the chat asks for them", async () => {
+    const lines = '{"ack":"Asking."}\n{"reply":"Done."}\n';
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        new Response(lines, { headers: { "content-type": "application/x-ndjson" } })
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const response = await POST(
+      new NextRequest(`${UI_ORIGIN}/api/poppy/turn`, {
+        method: "POST",
+        body: JSON.stringify({ message: "Find a tee" }),
+        headers: { cookie: SHOPPER_COOKIE, origin: UI_ORIGIN, accept: "application/x-ndjson" },
+      }),
+      params("turn")
+    );
+
+    const [, init] = fetchMock.mock.calls[0]!;
+    expect(init.headers.get("accept")).toBe("application/x-ndjson");
+    expect(response.headers.get("cache-control")).toBe("no-store, no-transform");
+    expect(await response.text()).toBe(lines);
+  });
+
   it("does not pass an upstream redirect to the browser", async () => {
     vi.stubGlobal(
       "fetch",

@@ -75,6 +75,12 @@ class Backoffice:
         params = {"product_id": product_ids}
         return (await self._send("GET", "/pricing", params=params))["prices"]
 
+    async def bundle(self, product_id: str, member: bool) -> Json | None:
+        """The item a product pairs with, at its bundle price, or None."""
+        path = f"/pricing/bundles/{quote(product_id, safe='')}"
+        params = {"member": str(member).lower()}
+        return (await self._send("GET", path, params=params))["pairing"]
+
     async def open_case(self, customer_id: str | None, summary: str) -> Json:
         body = {"customer_id": customer_id, "summary": summary}
         return await self._send("POST", "/support/cases", json=body)

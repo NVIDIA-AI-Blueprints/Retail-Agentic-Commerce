@@ -240,3 +240,31 @@ def test_pricing_quotes_list_and_member_prices(backoffice: TestClient) -> None:
     (price,) = response.json()["prices"]
     assert price["product_id"] == "prod_1"
     assert price["member_price"] < price["list_price"]
+
+
+@pytest.mark.parametrize(
+    ("member", "bundle_price", "points"), [(False, 4130, 0), (True, 3130, 1000)]
+)
+def test_pricing_offers_the_pairing_at_its_bundle_price(
+    backoffice: TestClient, member: bool, bundle_price: int, points: int
+) -> None:
+    response = backoffice.get(
+        "/backoffice/pricing/bundles/prod_1", params={"member": member}
+    )
+
+    assert response.json()["pairing"] == {
+        "product_id": "prod_5",
+        "name": "Classic Denim Jeans",
+        "list_price": 5900,
+        "bundle_price": bundle_price,
+        "discount_percent": 30,
+        "loyalty_points": points,
+    }
+
+
+def test_pricing_offers_no_bundle_for_a_product_without_a_pairing(
+    backoffice: TestClient,
+) -> None:
+    response = backoffice.get("/backoffice/pricing/bundles/prod_5")
+
+    assert response.json() == {"pairing": None}

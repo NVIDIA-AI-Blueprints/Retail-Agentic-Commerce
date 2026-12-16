@@ -75,6 +75,19 @@ async def quote(
 async def merchant_agent(
     message: str, history: Sequence[Any], facts: dict[str, Any]
 ) -> str:
+    if chosen := facts.get("chosen_product"):
+        member = str(facts["access"]["member"]).lower()
+        async with backoffice(app) as client:
+            found = await client.get(f"/pricing/bundles/{chosen}?member={member}")
+        if pairing := found.json()["pairing"]:
+            return agent_turn(
+                f"Pair it with the {pairing['name']}.",
+                "purchase",
+                "bundle_offered",
+                bundle=pairing["product_id"],
+                steps=[{"tool": "offer_bundle", "outcome": pairing["name"]}],
+            )
+        return agent_turn("Your choice is ready to buy.", "purchase", "answered")
     request = _order_request(message, history)
     if request is None:
         if re.search(r"\b(tee|shirt|tees)\b", message, re.I):

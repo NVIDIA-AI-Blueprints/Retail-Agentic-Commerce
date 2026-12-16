@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import { Text, Stack } from "@kui/foundations-react-external";
+import { Check } from "@/components/icons";
 import { formatCurrency } from "@/lib/utils";
 import type { Product } from "@/types";
 
@@ -9,7 +10,7 @@ import type { Product } from "@/types";
  * Get product image URL based on product ID
  * Images are named after product IDs: prod_1.jpeg, prod_2.jpeg, etc.
  */
-function getProductImage(productId: string | undefined): string {
+export function getProductImage(productId: string | undefined): string {
   if (productId && productId.startsWith("prod_")) {
     return `/${productId}.jpeg`;
   }
@@ -20,13 +21,15 @@ function getProductImage(productId: string | undefined): string {
 interface ProductCardProps {
   product: Product;
   onBuy?: (product: Product) => void;
+  /** The shopper picked this product and is waiting for the merchant. */
+  selected?: boolean;
 }
 
 /**
  * Product card displaying t-shirt details
  * Enhanced with proper surface differentiation, borders, and hover states
  */
-export function ProductCard({ product, onBuy }: ProductCardProps) {
+export function ProductCard({ product, onBuy, selected = false }: ProductCardProps) {
   const handleClick = () => {
     onBuy?.(product);
   };
@@ -40,11 +43,14 @@ export function ProductCard({ product, onBuy }: ProductCardProps) {
 
   return (
     <article
-      className="group h-fit cursor-pointer bg-[#c8c8d0] rounded-xl overflow-hidden transition-all duration-300 ease-out hover:shadow-2xl hover:-translate-y-2 hover:scale-[1.02] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-[#0f0f0f]"
+      className={`group h-fit cursor-pointer bg-[#c8c8d0] rounded-xl overflow-hidden transition-all duration-300 ease-out hover:shadow-2xl hover:-translate-y-2 hover:scale-[1.02] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-[#0f0f0f] ${
+        selected ? "ring-4 ring-[#76b900] ring-offset-2 ring-offset-[#0f0f0f]" : ""
+      }`}
       onClick={handleClick}
       onKeyDown={handleKeyDown}
       tabIndex={0}
       role="button"
+      aria-pressed={selected}
       aria-label={`Select ${product.name} - ${formatCurrency(product.memberPrice ?? product.basePrice)}${product.memberPrice !== undefined ? " member price" : ""}`}
     >
       {/* Product Image */}
@@ -57,6 +63,12 @@ export function ProductCard({ product, onBuy }: ProductCardProps) {
           className="object-cover transition-transform duration-300 group-hover:scale-110"
           priority
         />
+        {selected && (
+          <span className="absolute left-2 top-2 flex items-center gap-1 rounded-full bg-[#76b900] px-2 py-0.5 text-xs font-semibold text-black">
+            <Check className="size-3" aria-hidden="true" />
+            Selected
+          </span>
+        )}
       </div>
 
       {/* Product Info */}

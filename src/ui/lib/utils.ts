@@ -37,6 +37,23 @@ export function chatMessage(role: ChatMessage["role"], content: string): ChatMes
   return { id: generateId("chat"), role, content, timestamp: new Date().toISOString() };
 }
 
+/** Reads a response body of newline-delimited JSON, one value per line. */
+export async function* jsonLines<T>(body: ReadableStream<Uint8Array>): AsyncGenerator<T> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffered = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    buffered += decoder.decode(value, { stream: !done });
+    const lines = buffered.split("\n");
+    buffered = done ? "" : (lines.pop() ?? "");
+    for (const line of lines) {
+      if (line.trim()) yield JSON.parse(line) as T;
+    }
+    if (done) return;
+  }
+}
+
 /**
  * Generate a random ID for demo purposes
  */

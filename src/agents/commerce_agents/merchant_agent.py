@@ -5,8 +5,9 @@
 
 Tools are built for each turn with the customer from the verified PAP session, so
 the model never sees or chooses a customer ID. Every tool records what it found in a
-TurnRecord. The merchant builds product cards, proposals, and sign-in requests from
-that record, never from the model's text, and runs approved changes itself.
+TurnRecord. The merchant builds product cards, proposals, bundle offers, and sign-in
+requests from that record, never from the model's text, and runs approved changes
+itself.
 """
 
 import asyncio
@@ -53,9 +54,10 @@ _INTENT_RANK = {
     "order_status": 1,
     "search": 2,
     "offers": 3,
-    "support": 4,
-    "return": 5,
-    "exchange": 5,
+    "purchase": 4,
+    "support": 5,
+    "return": 6,
+    "exchange": 6,
 }
 
 
@@ -82,6 +84,7 @@ _TRACED_FINDINGS = {
     "intent",
     "situation",
     "proposal",
+    "bundle",
     "sign_in",
     "case_id",
     "retrieval_mode",
@@ -104,6 +107,7 @@ class MerchantContext(BaseModel):
     retailer: str
     customer_id: str | None = None
     access: Access = Field(default_factory=Access)
+    chosen_product: str | None = None
 
 
 class MerchantTurn(BaseModel):
@@ -118,6 +122,7 @@ class MerchantTurn(BaseModel):
     retrieval_mode: Literal["semantic", "catalog_text"] | None = None
     max_price: int | None = None
     proposal: str | None = None
+    bundle: str | None = None
     sign_in: SignIn | None = None
     case_id: str | None = None
     steps: list[dict[str, str]] = Field(default_factory=list)
@@ -134,6 +139,7 @@ class TurnRecord:
     retrieval_mode: Literal["semantic", "catalog_text"] | None = None
     max_price: int | None = None
     proposal: str | None = None
+    bundle: str | None = None
     sign_in: SignIn | None = None
     refusals: list[str] = field(default_factory=list)
     case_id: str | None = None
@@ -152,6 +158,8 @@ class TurnRecord:
             return "handoff_requested"
         if self.sign_in == "orders":
             return "sign_in_required"
+        if self.bundle:
+            return "bundle_offered"
         if self.refusals:
             return "not_eligible"
         if self.searched:
@@ -191,6 +199,14 @@ def tool_error(error: Exception) -> str:
 
 def dollars(cents: int) -> str:
     return f"${cents / 100:.2f}"
+
+
+def bundle_savings(terms: Json) -> str:
+    """How a bundle price was reached, in words the shopper reads."""
+    savings = f"{terms['discount_percent']}% off"
+    if points := terms["loyalty_points"]:
+        savings += f", with {points:,} of your loyalty points applied"
+    return savings
 
 
 def catalog_terms(text: str) -> set[str]:
@@ -533,6 +549,44 @@ def build_tools(
         return await check("return", item, order_id, None)
 
     @tool
+    async def offer_bundle() -> str:
+        """Offer the item that pairs with the product the shopper chose to buy, at a
+        bundle price. Call it when the shopper chooses a product."""
+        if context.chosen_product is None:
+            return json.dumps(
+                {
+                    "offered": False,
+                    "instruction": "Offer a bundle only after the shopper chooses a "
+                    "product to buy.",
+                }
+            )
+        member = context.access.member
+        pairing = await backoffice.bundle(context.chosen_product, member)
+        if pairing is None:
+            record.note("offer_bundle", "no pairing", "purchase")
+            return json.dumps(
+                {
+                    "offered": False,
+                    "instruction": "Tell the shopper their choice is ready to buy.",
+                }
+            )
+        record.bundle = pairing["product_id"]
+        price = dollars(pairing["bundle_price"])
+        record.note("offer_bundle", f"{pairing['name']} at {price}", "purchase")
+        offer: Json = {
+            "offered": True,
+            "offer": f"{pairing['name']} for {price} instead of "
+            f"{dollars(pairing['list_price'])} when bought with the chosen product "
+            f"({bundle_savings(pairing)})",
+            "instruction": "The offer is attached to your reply as a card. Pitch it "
+            "briefly in its exact terms; the shopper can add both or keep only their "
+            "choice.",
+        }
+        if not member:
+            offer["note"] = "Signed-in members also put loyalty points toward it."
+        return json.dumps(offer)
+
+    @tool
     async def get_store_policy() -> str:
         """The store's policies on returns, exchanges, refunds, shipping, and
         membership."""
@@ -570,6 +624,7 @@ def build_tools(
         check_exchange,
         check_refund,
         get_store_policy,
+        offer_bundle,
         hand_off_to_human,
     ]
 
@@ -633,6 +688,7 @@ def build_merchant_agent(
                 retrieval_mode=record.retrieval_mode,
                 max_price=record.max_price,
                 proposal=record.proposal,
+                bundle=record.bundle,
                 sign_in=record.sign_in,
                 case_id=record.case_id,
                 steps=record.steps,

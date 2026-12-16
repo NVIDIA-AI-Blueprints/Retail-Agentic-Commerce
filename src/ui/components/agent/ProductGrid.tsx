@@ -10,6 +10,8 @@ interface ProductGridProps {
   className?: string;
   /** Enable staggered entrance animation for each card */
   animateEntrance?: boolean;
+  /** The product the shopper picked; the other cards fade while it is handled. */
+  selectedId?: string | null;
 }
 
 /**
@@ -21,6 +23,7 @@ export function ProductGrid({
   onSelect,
   className = "",
   animateEntrance = false,
+  selectedId = null,
 }: ProductGridProps) {
   const [visibleCards, setVisibleCards] = useState<Set<number>>(new Set());
 
@@ -54,12 +57,14 @@ export function ProductGrid({
           key={product.id}
           role="listitem"
           className={`transition-all duration-500 ease-out ${
-            visibleCards.has(index)
-              ? "opacity-100 translate-y-0 scale-100"
-              : "opacity-0 translate-y-6 scale-95"
+            !visibleCards.has(index)
+              ? "opacity-0 translate-y-6 scale-95"
+              : selectedId && selectedId !== product.id
+                ? "opacity-40 translate-y-0 scale-100"
+                : "opacity-100 translate-y-0 scale-100"
           }`}
         >
-          <ProductCard product={product} onBuy={onSelect} />
+          <ProductCard product={product} onBuy={onSelect} selected={product.id === selectedId} />
         </div>
       ))}
     </div>

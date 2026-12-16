@@ -7,6 +7,7 @@ export const dynamic = "force-dynamic";
 const OPERATIONS = {
   activity: { method: "GET", path: "/poppy/demo/activity", gateway: true },
   turn: { method: "POST", path: "/poppy/demo/turn", gateway: true },
+  choose: { method: "POST", path: "/poppy/demo/choose", gateway: true },
   approval: { method: "POST", path: "/poppy/demo/approval", gateway: true },
   consent: { method: "POST", path: "/poppy/demo/consent", gateway: true },
   reset: { method: "POST", path: "/poppy/demo/reset", gateway: true },
@@ -18,6 +19,9 @@ const OPERATIONS = {
   platform: { method: "GET", path: "/poppy/platform", gateway: false },
 } as const;
 const SHOPPER_COOKIE = "poppy_shopper";
+// Operations that stream when asked: activity as server-sent events, turn as JSON lines.
+const STREAMED: ReadonlySet<string> = new Set(["activity", "turn"]);
+const STREAM_TYPES = ["text/event-stream", "application/x-ndjson"];
 const FORWARD_HEADERS = [
   "request-id",
   "idempotency-key",
@@ -62,7 +66,7 @@ async function forward(request: NextRequest, context: { params: Promise<{ operat
       if (value) headers.set(name, value);
     }
     const accept = request.headers.get("accept");
-    if (operation === "activity" && accept) headers.set("accept", accept);
+    if (STREAMED.has(operation) && accept) headers.set("accept", accept);
 
     const response = await fetch(`${base}${path}`, {
       method,
@@ -79,9 +83,9 @@ async function forward(request: NextRequest, context: { params: Promise<{ operat
     const responseHeaders = new Headers({ "cache-control": "no-store" });
     const contentType = response.headers.get("content-type");
     if (contentType) responseHeaders.set("content-type", contentType);
-    if (operation === "activity") {
+    if (STREAMED.has(operation)) {
       responseHeaders.set("vary", "accept");
-      if (contentType?.startsWith("text/event-stream")) {
+      if (STREAM_TYPES.some((type) => contentType?.startsWith(type))) {
         responseHeaders.set("cache-control", "no-store, no-transform");
         responseHeaders.set("x-accel-buffering", "no");
       }

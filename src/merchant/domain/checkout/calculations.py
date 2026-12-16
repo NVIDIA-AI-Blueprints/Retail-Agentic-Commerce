@@ -224,15 +224,16 @@ def _build_automatic_applied_discounts(
 
         promotion_data = cast(dict[str, Any], line_item.get("promotion") or {})
         action = str(promotion_data.get("action", "AUTOMATIC_PROMOTION"))
-        member_pricing = line_item.get("member_pricing") is True
+        if line_item.get("member_pricing") is True:
+            name, percent_off = "Member pricing", float(MEMBER_DISCOUNT_PERCENT)
+        elif line_item.get("bundle_pricing") is True:
+            name, percent_off = "Bundle offer", None
+        else:
+            name, percent_off = "Promotion", _promotion_percent_from_action(action)
         coupon = Coupon(
             id=f"promo_{line_item['id']}",
-            name="Member pricing"
-            if member_pricing
-            else action.replace("_", " ").title(),
-            percent_off=float(MEMBER_DISCOUNT_PERCENT)
-            if member_pricing
-            else _promotion_percent_from_action(action),
+            name=name,
+            percent_off=percent_off,
             currency=DEFAULT_CURRENCY,
         )
         applied.append(
@@ -322,7 +323,7 @@ def apply_discount_codes(
         coupon_amount_total = 0
         allocations: list[Allocation] = []
         for line_index, line_item in enumerate(line_items):
-            if line_item.get("member_pricing") is True:
+            if line_item.get("member_pricing") or line_item.get("bundle_pricing"):
                 continue
             product_id = str(line_item["item"]["id"])
             product = products_by_id.get(product_id)

@@ -38,6 +38,7 @@ from sqlmodel import Session, col, delete, select
 from src.merchant.config import get_settings
 from src.merchant.db.database import get_session
 from src.merchant.db.models import BackofficeRecord, Product
+from src.merchant.domain.checkout.bundles import PAIRINGS, bundle_terms
 from src.merchant.domain.checkout.calculations import member_price
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -368,6 +369,22 @@ def prices(db: DB, product_id: Annotated[list[str], Query(max_length=12)]) -> Js
             for identifier in dict.fromkeys(product_id)
             if (product := by_id.get(identifier))
         ]
+    }
+
+
+@router.get("/pricing/bundles/{product_id}")
+def bundle(product_id: str, db: DB, member: bool = False) -> Json:
+    """The in-stock item a product pairs with, and its price when bought together."""
+    pair = db.get(Product, PAIRINGS[product_id]) if product_id in PAIRINGS else None
+    if pair is None or pair.stock_count < 1:
+        return {"pairing": None}
+    return {
+        "pairing": {
+            "product_id": pair.id,
+            "name": pair.name,
+            "list_price": pair.base_price,
+            **bundle_terms(pair, member),
+        }
     }
 
 

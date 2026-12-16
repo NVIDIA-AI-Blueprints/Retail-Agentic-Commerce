@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Tag } from "@/components/icons";
 import { useChatThread } from "@/hooks/useChatThread";
-import { chatMessage, formatCurrency } from "@/lib/utils";
-import type { Product } from "@/types";
+import { chatMessage, formatCurrency, jsonLines } from "@/lib/utils";
+import type { ChatMessage as Message, Product } from "@/types";
+import { BundleOfferCard, type PoppyBundle } from "./BundleOfferCard";
 import { ChatComposer } from "./ChatComposer";
 import { ChatMessage } from "./ChatMessage";
 import { PhoneAppBar } from "./PhoneFrame";
@@ -56,10 +57,34 @@ interface PoppyOperation {
 interface PoppyTurn extends PoppySession {
   /** Poppy's interpretation of the retailer's reply, written for the user. */
   reply: string;
-  /** Poppy's note to the user before it contacted the retailer. */
-  ack?: string | null;
   products: PoppyProduct[];
   needs_sign_in: boolean;
+  bundle?: PoppyBundle | null;
+  /** Products the user decided to buy, such as an answer to a bundle offer. */
+  checkout?: string[];
+}
+
+/**
+ * A line of a streamed turn: Poppy's note to the user, sent before it contacts the
+ * retailer, then the reply, or an error.
+ */
+type TurnStep = { ack: string } | PoppyTurn | { error: string };
+
+type Pending = "message" | "merchant" | "choice" | "approval" | "consent" | "reset";
+
+const STATUS: Record<Pending, string> = {
+  message: "Poppy is thinking…",
+  merchant: "Waiting for the merchant…",
+  choice: "Waiting for the merchant…",
+  approval: "Waiting for the merchant…",
+  consent: "Waiting for the merchant…",
+  reset: "Resetting chat…",
+};
+
+interface BundleOffer {
+  bundle: PoppyBundle;
+  product: Product;
+  pair: Product;
 }
 
 const ORDER_SCOPE = "poppy:orders:manage";
@@ -182,7 +207,7 @@ function OperationCard({
 }
 
 interface PoppyChatProps {
-  onSelect: (product: Product) => void;
+  onSelect: (product: Product, addOns?: Product[]) => void;
   onReset?: () => void;
   onSessionReady?: () => void;
 }
@@ -191,12 +216,14 @@ export function PoppyChat({ onSelect, onReset, onSessionReady }: PoppyChatProps)
   const { messages, setMessages, draft, setDraft, send: sendMessage } = useChatThread();
   const [products, setProducts] = useState<Product[]>([]);
   const [loadingSession, setLoadingSession] = useState(true);
-  const [pending, setPending] = useState<"message" | "approval" | "consent" | "reset" | null>(null);
+  const [pending, setPending] = useState<Pending | null>(null);
   const [challenge, setChallenge] = useState<{
     scope: string | null;
     purpose: string | null;
   } | null>(null);
   const [operation, setOperation] = useState<PoppyOperation | null>(null);
+  const [offer, setOffer] = useState<BundleOffer | null>(null);
+  const [chosen, setChosen] = useState<Product | null>(null);
   const [retryApproval, setRetryApproval] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
   const [merchant, setMerchant] = useState(NO_RETAILER);
@@ -208,6 +235,10 @@ export function PoppyChat({ onSelect, onReset, onSessionReady }: PoppyChatProps)
   const busy = pending !== null;
   const prompts = samplePrompts(retailers);
   const orderAccess = challenge?.scope === ORDER_SCOPE;
+  const status =
+    pending === "choice" && chosen
+      ? `Asking ${merchant} about the ${chosen.name}…`
+      : pending && STATUS[pending];
 
   /** Applies what the merchant session says: account, products, pending terms. */
   const applySession = useCallback(
@@ -250,12 +281,20 @@ export function PoppyChat({ onSelect, onReset, onSessionReady }: PoppyChatProps)
 
   useEffect(() => {
     if (conversation.current) conversation.current.scrollTop = conversation.current.scrollHeight;
-  }, [messages, products, challenge, operation, pending, notice, error]);
+  }, [messages, products, challenge, operation, offer, pending, notice, error]);
 
   function showReply(turn: PoppyTurn) {
-    const replies = [turn.ack, turn.reply].filter((text): text is string => Boolean(text));
-    setMessages((current) => [...current, ...replies.map((text) => chatMessage("agent", text))]);
-    setProducts(turn.products.map((product) => toProduct(product, turn.signed_in)));
+    setMessages((current) => [...current, chatMessage("agent", turn.reply)]);
+    const products = turn.products.map((product) => toProduct(product, turn.signed_in));
+    const bundle = turn.bundle;
+    const chosen = bundle && products.find((product) => product.id === bundle.product_id);
+    const pair = bundle && products.find((product) => product.id === bundle.paired_id);
+    setOffer(bundle && chosen && pair ? { bundle, product: chosen, pair } : null);
+    const [buy, ...addOns] = (turn.checkout ?? []).flatMap((id) =>
+      products.filter((product) => product.id === id)
+    );
+    // A bundle offer shows its products on the offer card, and checkout in its own window.
+    setProducts(bundle || buy ? [] : products);
     setSignedIn(turn.signed_in);
     if (turn.merchant_name) setMerchant(turn.merchant_name);
     setChallenge(
@@ -264,6 +303,7 @@ export function PoppyChat({ onSelect, onReset, onSessionReady }: PoppyChatProps)
         : null
     );
     setOperation(turn.operation ?? null);
+    if (buy) onSelect(buy, addOns);
   }
 
   async function send(message: string) {
@@ -275,16 +315,61 @@ export function PoppyChat({ onSelect, onReset, onSessionReady }: PoppyChatProps)
     const delivered = await sendMessage(trimmed, async (text) => {
       const response = await fetch("/api/poppy/turn", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
         body: JSON.stringify({ message: text }),
       });
-      if (!response.ok) throw new Error("Poppy turn failed");
-      showReply((await response.json()) as PoppyTurn);
+      if (!response.ok || !response.body) throw new Error("Poppy turn failed");
+      let note: Message | null = null;
+      try {
+        for await (const step of jsonLines<TurnStep>(response.body)) {
+          if ("error" in step) throw new Error(step.error);
+          if ("reply" in step) {
+            showReply(step);
+            return;
+          }
+          const sent = chatMessage("agent", step.ack);
+          note = sent;
+          setMessages((current) => [...current, sent]);
+          setPending("merchant");
+        }
+        throw new Error("Poppy turn ended without a reply");
+      } catch (error) {
+        // A failed turn is withdrawn with the user's message, so a resend starts clean.
+        const withdrawn = note?.id;
+        setMessages((current) => current.filter((message) => message.id !== withdrawn));
+        throw error;
+      }
     });
     if (!delivered) {
       setError("The shopping agent couldn’t respond. Try sending your message again.");
     }
     setPending(null);
+  }
+
+  /** Tells the retailer which product the user chose, which may bring a bundle offer. */
+  async function choose(product: Product) {
+    if (busy || retryApproval) return;
+    setPending("choice");
+    setChosen(product);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/poppy/choose", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ product_id: product.id }),
+      });
+      if (!response.ok) throw new Error("Poppy choice failed");
+      const turn = (await response.json()) as PoppyTurn;
+      showReply(turn);
+      if (!turn.bundle) onSelect(product);
+    } catch {
+      // The offer is optional: the user still checks out with their choice.
+      onSelect(product);
+    } finally {
+      setPending(null);
+      setChosen(null);
+    }
   }
 
   async function connectAccount() {
@@ -326,6 +411,7 @@ export function PoppyChat({ onSelect, onReset, onSessionReady }: PoppyChatProps)
       setProducts([]);
       setChallenge(null);
       setOperation(null);
+      setOffer(null);
       setRetryApproval(false);
       setNotice("");
       onSessionReady?.();
@@ -470,16 +556,26 @@ export function PoppyChat({ onSelect, onReset, onSessionReady }: PoppyChatProps)
             }}
           />
         )}
+        {offer && (
+          <BundleOfferCard
+            merchant={merchant}
+            product={offer.product}
+            pair={offer.pair}
+            bundle={offer.bundle}
+            pending={busy}
+            onAddBoth={() => onSelect(offer.product, [offer.pair])}
+            onChooseOne={() => onSelect(offer.product)}
+          />
+        )}
         {products.length > 0 && (
           <ProductGrid
             products={products}
-            onSelect={(product) => {
-              if (!busy && !retryApproval) onSelect(product);
-            }}
+            onSelect={(product) => void choose(product)}
+            selectedId={chosen?.id ?? null}
           />
         )}
         <p role="status" className={busy ? "text-sm text-white/65" : "text-sm text-[#c0e99b]"}>
-          {busy ? (pending === "reset" ? "Resetting chat…" : "Waiting for the merchant…") : notice}
+          {status || notice}
         </p>
         {error && (
           <p role="alert" className="text-sm text-red-300">

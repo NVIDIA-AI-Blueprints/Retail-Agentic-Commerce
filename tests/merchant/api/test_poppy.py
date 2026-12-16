@@ -28,6 +28,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 
+from src.merchant.protocols.poppy import demo
 from src.merchant.protocols.poppy.auth import MEMBER_SCOPE, ORDER_SCOPE, credentials
 from src.merchant.protocols.poppy.demo import (
     SHOPPER_COOKIE,
@@ -826,3 +827,174 @@ def test_thanks_get_poppys_reply_and_never_resend_the_last_request(
     # The chat keeps its retailer, so the next request goes straight to it.
     assert say("When will the medium ship?")["merchant_name"] == RETAILER
     assert briefs[-1] == "When will the medium ship?"
+
+
+def test_choosing_a_product_brings_the_retailers_bundle_offer(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub_agents(monkeypatch)
+    poppy = demo.call_agent
+    presented: list[dict[str, Any]] = []
+
+    async def capture(
+        role: str, message: str, history: Any, *, facts: Any = None
+    ) -> str:
+        if role == "shopper_present":
+            presented.append(facts)
+        return await poppy(role, message, history, facts=facts)
+
+    monkeypatch.setattr("src.merchant.protocols.poppy.demo.call_agent", capture)
+    search = client.post(
+        "/poppy/demo/turn", headers=GATEWAY, json={"message": "Find a tee"}
+    )
+    assert [card["id"] for card in search.json()["products"]] == ["prod_1"]
+
+    unseen = client.post(
+        "/poppy/demo/choose", headers=GATEWAY, json={"product_id": "prod_9"}
+    )
+    assert unseen.status_code == 409
+
+    chosen = client.post(
+        "/poppy/demo/choose", headers=GATEWAY, json={"product_id": "prod_1"}
+    )
+    assert chosen.status_code == 200
+    assert chosen.json()["bundle"] == {
+        "product_id": "prod_1",
+        "paired_id": "prod_5",
+        "bundle_price": 4130,
+        "discount_percent": 30,
+        "loyalty_points": 0,
+        "summary": "Classic Denim Jeans for $41.30 instead of $59.00 when bought "
+        "with the Classic Tee (30% off)",
+    }
+    assert [card["id"] for card in chosen.json()["products"]] == ["prod_1", "prod_5"]
+    assert presented[-1]["chosen_product"] == "Classic Tee"
+    assert presented[-1]["bundle"] == (
+        "Classic Denim Jeans for $41.30 instead of $59.00 when bought with the "
+        "Classic Tee (30% off)"
+    )
+
+
+def test_a_bundle_outside_the_pairing_rule_never_reaches_poppy(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent = stub_agents(monkeypatch)
+
+    async def offers_another_pair(
+        role: str, message: str, history: Any, *, facts: Any = None
+    ) -> str:
+        if role == "merchant" and facts.get("chosen_product"):
+            return agent_turn(
+                "Try this.", "purchase", "bundle_offered", bundle="prod_6"
+            )
+        return await agent(role, message, history, facts=facts)
+
+    monkeypatch.setattr(
+        "src.merchant.protocols.poppy.routes.call_agent", offers_another_pair
+    )
+    client.post("/poppy/demo/turn", headers=GATEWAY, json={"message": "Find a tee"})
+
+    response = client.post(
+        "/poppy/demo/choose", headers=GATEWAY, json={"product_id": "prod_1"}
+    )
+
+    assert response.status_code == 502
+
+
+STREAMED = {**GATEWAY, "Accept": "application/x-ndjson"}
+
+
+def test_a_streamed_turn_sends_poppys_note_before_the_retailer_replies(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub_agents(monkeypatch)
+
+    response = client.post(
+        "/poppy/demo/turn", headers=STREAMED, json={"message": "Find a tee"}
+    )
+
+    assert response.headers["content-type"].startswith("application/x-ndjson")
+    note, reply = map(json.loads, response.text.splitlines())
+    assert note == {"ack": POPPY_ACK}
+    assert reply["reply"] == POPPY_REPLY
+    assert [card["id"] for card in reply["products"]] == ["prod_1"]
+
+
+def test_a_streamed_turn_ends_with_an_error_line_when_the_retailer_fails(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agent = stub_agents(monkeypatch)
+
+    async def unavailable(
+        role: str, message: str, history: Any, *, facts: Any = None
+    ) -> str:
+        if role == "merchant":
+            raise HTTPException(503, "The agent is temporarily unavailable.")
+        return await agent(role, message, history, facts=facts)
+
+    monkeypatch.setattr("src.merchant.protocols.poppy.routes.call_agent", unavailable)
+    response = client.post(
+        "/poppy/demo/turn", headers=STREAMED, json={"message": "Find a tee"}
+    )
+
+    assert list(map(json.loads, response.text.splitlines())) == [
+        {"ack": POPPY_ACK},
+        {
+            "error": "The merchant is temporarily unavailable. Please try again.",
+            "status": 503,
+        },
+    ]
+
+
+@pytest.mark.parametrize(
+    ("accepted", "items"), [(False, ["prod_1"]), (True, ["prod_1", "prod_5"])]
+)
+def test_an_answer_to_a_bundle_offer_hands_poppy_the_checkout(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    accepted: bool,
+    items: list[str],
+) -> None:
+    stub_agents(monkeypatch)
+    poppy = demo.call_agent
+    notices: list[dict[str, Any]] = []
+
+    async def answers_the_offer(
+        role: str, message: str, history: Any, *, facts: Any = None
+    ) -> str:
+        if role == "shopper_route" and facts.get("open_offer"):
+            return RetailerChoice(
+                asks_retailer=True, retailer=RETAILER, offer_accepted=accepted
+            ).model_dump_json()
+        if role == "shopper_notify":
+            notices.append(facts)
+        return await poppy(role, message, history, facts=facts)
+
+    monkeypatch.setattr(
+        "src.merchant.protocols.poppy.demo.call_agent", answers_the_offer
+    )
+    client.post("/poppy/demo/turn", headers=GATEWAY, json={"message": "Find a tee"})
+    client.post("/poppy/demo/choose", headers=GATEWAY, json={"product_id": "prod_1"})
+    shopper = shoppers.get(client.cookies.get(SHOPPER_COOKIE) or "")
+    assert shopper is not None and shopper.offer is not None
+    offer = shopper.offer
+
+    reply = client.post(
+        "/poppy/demo/turn", headers=GATEWAY, json={"message": "Just the tee"}
+    ).json()
+
+    assert notices[-1]["offer"] == offer.summary
+    assert notices[-1]["accepted"] is accepted
+    # Merchant code chose the items; the reply stage only words the outcome.
+    assert reply["merchant_reply"] == "Situation: checkout_ready"
+    assert reply["checkout"] == items
+    assert [card["id"] for card in reply["products"]] == items
+    assert shopper.offer is None
+
+    # An offer the merchant already closed starts no second checkout.
+    shopper.offer = offer
+    again = client.post(
+        "/poppy/demo/turn", headers=GATEWAY, json={"message": "Just the tee"}
+    ).json()
+    assert again["merchant_reply"] == "Situation: offer_closed"
+    assert again["checkout"] == []

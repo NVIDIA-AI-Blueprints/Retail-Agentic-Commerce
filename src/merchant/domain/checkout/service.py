@@ -24,6 +24,7 @@ from typing import Any, cast
 from sqlmodel import Session, select
 
 from src.merchant.db.models import CheckoutSession, CheckoutStatus, Product
+from src.merchant.domain.checkout.bundles import bundle_discount, paired_items
 from src.merchant.domain.checkout.calculations import (
     DEFAULT_CURRENCY,
     DEFAULT_SHOP_URL,
@@ -46,6 +47,7 @@ from src.merchant.domain.checkout.models import (
     BuyerInput,
     CheckoutSessionResponse,
     CreateCheckoutRequest,
+    ItemInput,
     PaymentDataInput,
     UpdateCheckoutRequest,
 )
@@ -174,12 +176,15 @@ async def _price_line_item(
     quantity: int,
     principal: CheckoutPrincipal | None,
     existing: dict[str, Any] | None = None,
+    *,
+    bundled: bool = False,
 ) -> dict[str, Any]:
-    if existing is not None:
+    if existing is not None and existing.get("bundle_pricing", False) is bundled:
         # Updates keep the discount decided when the checkout started.
         line_item = recalculate_line_item_from_existing(product, quantity, existing)
         if principal is not None:
             line_item["member_pricing"] = existing.get("member_pricing") is True
+            line_item["bundle_pricing"] = bundled
         return line_item
 
     # Every checkout asks the promotion agent, including principal-bound ones.
@@ -187,25 +192,34 @@ async def _price_line_item(
     if principal is None:
         return line_item
 
-    # A signed-in member keeps the member price when it beats the agent's offer.
-    # The shopper gets the better of the two, never both.
-    member_discount = 0
-    if principal.member_eligible:
-        member_discount = product.base_price - member_price(
-            product.base_price, product.min_margin
-        )
-    promotion_discount = line_item["promotion_discount"] // max(quantity, 1)
-    if member_discount > promotion_discount:
+    # A PAP shopper gets the best of the agent's offer, the member price, and the
+    # bundle price, never more than one.
+    member_discount = (
+        product.base_price - member_price(product.base_price, product.min_margin)
+        if principal.member_eligible
+        else 0
+    )
+    bundle = bundle_discount(product, principal.member_eligible) if bundled else 0
+    offers = {"member_pricing": member_discount, "bundle_pricing": bundle}
+    best = max(offers, key=offers.__getitem__)
+    wins = offers[best] > line_item["promotion_discount"] // max(quantity, 1)
+    if wins:
         line_item = calculate_line_item(
             product,
             quantity,
-            discount_per_unit=member_discount,
+            discount_per_unit=offers[best],
             promotion_info=line_item.get("promotion"),
         )
-        line_item["member_pricing"] = True
-    else:
-        line_item["member_pricing"] = False
+    for name in offers:
+        line_item[name] = wins and name == best
     return line_item
+
+
+def _bundled_items(
+    items: list[ItemInput], principal: CheckoutPrincipal | None
+) -> set[str]:
+    """Bundle prices are offered over PAP, so only PAP checkouts apply them."""
+    return paired_items(item.id for item in items) if principal else set()
 
 
 async def create_checkout_session(
@@ -242,6 +256,7 @@ async def create_checkout_session(
     # Build line items from products with promotion discounts
     line_items: list[dict[str, Any]] = []
     products_by_id: dict[str, Product] = {}
+    bundled = _bundled_items(request.items, principal)
     for item in request.items:
         product = db.exec(select(Product).where(Product.id == item.id)).first()
         if product is None:
@@ -249,7 +264,9 @@ async def create_checkout_session(
             raise ProductNotFoundError(item.id)
         products_by_id[item.id] = product
 
-        line_item = await _price_line_item(db, product, item.quantity, principal)
+        line_item = await _price_line_item(
+            db, product, item.quantity, principal, bundled=item.id in bundled
+        )
         line_items.append(line_item)
 
     submitted_codes = _extract_discount_codes_from_request(
@@ -443,6 +460,7 @@ async def update_checkout_session(
         }
 
         new_line_items: list[dict[str, Any]] = []
+        bundled = _bundled_items(request.items, principal)
         for item in request.items:
             product = db.exec(select(Product).where(Product.id == item.id)).first()
             if product is None:
@@ -455,6 +473,7 @@ async def update_checkout_session(
                 item.quantity,
                 principal,
                 existing_by_product_id.get(item.id),
+                bundled=item.id in bundled,
             )
             new_line_items.append(line_item)
         session.line_items_json = json.dumps(new_line_items)

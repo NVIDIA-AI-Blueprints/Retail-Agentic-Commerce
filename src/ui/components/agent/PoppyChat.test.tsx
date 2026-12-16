@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PoppyChat } from "./PoppyChat";
 
@@ -25,6 +25,24 @@ const operation = {
 };
 const merchantTurn = { products: [], needs_sign_in: false, signed_in: true };
 
+function line(step: object): Uint8Array {
+  return new TextEncoder().encode(`${JSON.stringify(step)}\n`);
+}
+
+/** A turn streamed as JSON lines, split mid-line the way a network can deliver it. */
+function streamedTurn(...steps: object[]): Response {
+  const bytes = new Uint8Array(steps.flatMap((step) => [...line(step)]));
+  const middle = Math.floor(bytes.length / 2);
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(bytes.slice(0, middle));
+      controller.enqueue(bytes.slice(middle));
+      controller.close();
+    },
+  });
+  return new Response(body, { headers: { "content-type": "application/x-ndjson" } });
+}
+
 function renderChat(onSelect = vi.fn(), onReset = vi.fn(), onSessionReady = vi.fn()) {
   render(<PoppyChat onSelect={onSelect} onReset={onReset} onSessionReady={onSessionReady} />);
   return onSelect;
@@ -43,16 +61,21 @@ describe("Poppy shopper", () => {
         })
       )
       .mockResolvedValueOnce(
-        Response.json({
-          ack: "I'll ask Larkfield Supply Co. about member pricing.",
-          reply: "I found a Classic Tee.",
-          merchant_reply: "The Classic Tee matches. Sign in to see member pricing.",
-          products: [product],
-          needs_sign_in: true,
-          signed_in: false,
-          sign_in_scope: "dev.ucp.shopping.checkout:manage",
-          sign_in_purpose: "Check out with demo member pricing.",
-        })
+        streamedTurn(
+          { ack: "I'll ask Larkfield Supply Co. about member pricing." },
+          {
+            reply: "I found a Classic Tee.",
+            merchant_reply: "The Classic Tee matches. Sign in to see member pricing.",
+            products: [product],
+            needs_sign_in: true,
+            signed_in: false,
+            sign_in_scope: "dev.ucp.shopping.checkout:manage",
+            sign_in_purpose: "Check out with demo member pricing.",
+          }
+        )
+      )
+      .mockResolvedValueOnce(
+        Response.json({ ...merchantTurn, signed_in: false, reply: "The Classic Tee is ready." })
       );
     vi.stubGlobal("fetch", fetchMock);
     const onSelect = renderChat();
@@ -83,9 +106,95 @@ describe("Poppy shopper", () => {
     expect(screen.queryByRole("heading", { name: "Sign in to Larkfield Supply Co." })).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("You’re shopping as a guest.");
     fireEvent.click(screen.getByRole("button", { name: "Select Classic Tee - $24.00" }));
+    // Without a bundle offer, the choice goes straight to checkout.
+    await waitFor(() => expect(onSelect).toHaveBeenCalledOnce());
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/poppy/choose",
+      expect.objectContaining({ body: JSON.stringify({ product_id: "prod_1" }) })
+    );
     const selected = onSelect.mock.calls[0]?.[0];
     expect(selected).toMatchObject({ id: "prod_1", basePrice: 2400 });
     expect(selected).not.toHaveProperty("memberPrice");
+  });
+
+  it("marks the chosen product while Poppy asks the retailer about it", async () => {
+    let reply: (response: Response) => void = () => {};
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          signed_in: true,
+          merchant_name: "Larkfield Supply Co.",
+          products: [product, { id: "prod_2", name: "V-Neck Tee", price: 2800 }],
+        })
+      )
+      .mockReturnValueOnce(new Promise<Response>((resolve) => (reply = resolve)));
+    vi.stubGlobal("fetch", fetchMock);
+    const onSelect = renderChat();
+
+    await waitForSession();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Select Classic Tee - $21.60 member price" })
+    );
+
+    expect(
+      screen.getByRole("button", {
+        name: "Select Classic Tee - $21.60 member price",
+        pressed: true,
+      })
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Select V-Neck Tee - $28.00", pressed: false })
+    ).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Asking Larkfield Supply Co. about the Classic Tee…"
+    );
+    await act(async () => reply(Response.json({ ...merchantTurn, reply: "It's ready." })));
+    expect(onSelect).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Selected")).toBeNull();
+  });
+
+  it("shows the retailer's bundle offer for the chosen product and checks out either way", async () => {
+    const jeans = { id: "prod_5", name: "Classic Denim Jeans", price: 5900, member_price: 5310 };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ signed_in: true, products: [product] }))
+      .mockResolvedValueOnce(
+        Response.json({
+          ...merchantTurn,
+          reply: "Larkfield Supply Co. offers the jeans at a bundle price.",
+          products: [product, jeans],
+          bundle: {
+            product_id: "prod_1",
+            paired_id: "prod_5",
+            bundle_price: 3130,
+            discount_percent: 30,
+            loyalty_points: 1000,
+          },
+        })
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const onSelect = renderChat();
+
+    await waitForSession();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Select Classic Tee - $21.60 member price" })
+    );
+
+    const offer = await screen.findByRole("region", { name: "the retailer bundle offer" });
+    expect(offer).toHaveTextContent("$59.00$31.30");
+    expect(offer).toHaveTextContent(
+      "30% off the Classic Denim Jeans, with 1,000 of your loyalty points applied"
+    );
+    expect(screen.queryByRole("button", { name: /^Select / })).toBeNull();
+    expect(onSelect).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Add both" }));
+    expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: "prod_1" }), [
+      expect.objectContaining({ id: "prod_5" }),
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Just the Classic Tee" }));
+    expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: "prod_1" }));
   });
 
   it("sends a suggested prompt and signs in inline without losing the chat", async () => {
@@ -100,7 +209,7 @@ describe("Poppy shopper", () => {
         })
       )
       .mockResolvedValueOnce(
-        Response.json({
+        streamedTurn({
           reply: "These products are available.",
           products: [product],
           needs_sign_in: true,
@@ -160,7 +269,7 @@ describe("Poppy shopper", () => {
         })
       )
       .mockResolvedValueOnce(
-        Response.json({
+        streamedTurn({
           ...merchantTurn,
           reply: "Larkfield Supply Co. needs you to sign in so they can find your order.",
           needs_sign_in: true,
@@ -219,7 +328,7 @@ describe("Poppy shopper", () => {
         })
       )
       .mockResolvedValueOnce(
-        Response.json({
+        streamedTurn({
           signed_in: false,
           needs_sign_in: true,
           sign_in_scope: "poppy:orders:manage",
@@ -339,9 +448,14 @@ describe("Poppy shopper", () => {
           retailers: [{ name: "Larkfield Supply Co.", domain: "localhost:8000" }],
         })
       )
-      .mockResolvedValueOnce(new Response(null, { status: 503 }))
       .mockResolvedValueOnce(
-        Response.json({
+        streamedTurn(
+          { ack: "I'll ask Larkfield Supply Co. about your exchange." },
+          { error: "The merchant is temporarily unavailable.", status: 503 }
+        )
+      )
+      .mockResolvedValueOnce(
+        streamedTurn({
           ...merchantTurn,
           signed_in: false,
           reply: "Larkfield Supply Co. needs you to sign in so they can find your order.",
@@ -352,7 +466,9 @@ describe("Poppy shopper", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: prompt }));
     expect(await screen.findByRole("alert")).toHaveTextContent("couldn’t respond");
+    // Poppy's note goes with the failed turn, so the resend starts clean.
     expect(screen.queryAllByRole("article", { name: "user message" })).toHaveLength(0);
+    expect(screen.queryAllByRole("article", { name: "agent message" })).toHaveLength(0);
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue(prompt);
 
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -396,6 +512,78 @@ describe("Poppy shopper", () => {
     expect(screen.queryByRole("button", { name: "Approve return" })).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+  it("shows Poppy's note while the retailer works, then the retailer's answer", async () => {
+    const note = "I'll ask Larkfield Supply Co. for lightweight tees.";
+    let answer = () => {};
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(line({ ack: note }));
+        answer = () => {
+          controller.enqueue(line({ ...merchantTurn, reply: "Larkfield has three tees." }));
+          controller.close();
+        };
+      },
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ signed_in: false }))
+      .mockResolvedValueOnce(new Response(body));
+    vi.stubGlobal("fetch", fetchMock);
+    renderChat();
+
+    await waitForSession();
+    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+      target: { value: "Find a tee at Larkfield Supply Co." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(await screen.findByText(note)).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("Waiting for the merchant…");
+    expect(screen.queryByText("Larkfield has three tees.")).toBeNull();
+    act(() => answer());
+    expect(await screen.findByText("Larkfield has three tees.")).toBeVisible();
+    expect(screen.getAllByRole("article", { name: "agent message" })).toHaveLength(2);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/poppy/turn",
+      expect.objectContaining({
+        headers: expect.objectContaining({ Accept: "application/x-ndjson" }),
+      })
+    );
+  });
+
+  it("opens checkout with the products the user chose by answering in the chat", async () => {
+    const vNeck = { id: "prod_2", name: "V-Neck Tee", price: 2800, member_price: 2520 };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ signed_in: true }))
+      .mockResolvedValueOnce(
+        streamedTurn(
+          { ack: "I'll tell Larkfield Supply Co. you want just the tee." },
+          {
+            ...merchantTurn,
+            reply: "Checkout is opening for the V-Neck Tee.",
+            products: [vNeck],
+            checkout: ["prod_2"],
+          }
+        )
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const onSelect = renderChat();
+
+    await waitForSession();
+    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+      target: { value: "just the v neck tee please" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(await screen.findByText("Checkout is opening for the V-Neck Tee.")).toBeVisible();
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: "prod_2", memberPrice: 2520 }),
+      []
+    );
+    expect(screen.queryByRole("button", { name: /^Select / })).toBeNull();
+  });
+
   it("asks which store without naming a retailer when the user didn't", async () => {
     const request = "Exchange my V-Neck Tee for medium";
     const question = "Which store did you buy your V-Neck Tee from?";
@@ -407,9 +595,7 @@ describe("Poppy shopper", () => {
           retailers: [{ name: "Larkfield Supply Co.", domain: "localhost:8000" }],
         })
       )
-      .mockResolvedValueOnce(
-        Response.json({ ...merchantTurn, signed_in: false, reply: question, ack: null })
-      );
+      .mockResolvedValueOnce(streamedTurn({ ...merchantTurn, signed_in: false, reply: question }));
     vi.stubGlobal("fetch", fetchMock);
     renderChat();
 
